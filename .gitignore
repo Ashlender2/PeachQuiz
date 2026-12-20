@@ -1,0 +1,20 @@
+# Maven
+target/
+
+# Gradle / Android
+app-android/.gradle/
+app-android/build/
+app-android/app/build/
+app-android/local.properties
+app-android/*.keystore
+app-android/*.jks
+
+# Packaged installers (publish via GitHub Releases)
+dist/
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

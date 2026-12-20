@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">静心刷题</string>
+    <string name="tab_home">主页</string>
+    <string name="tab_import">导入</string>
+    <string name="tab_profile">个人</string>
+</resources>

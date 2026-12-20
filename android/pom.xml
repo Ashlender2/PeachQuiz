@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>app.quiz</groupId>
+    <artifactId>quiz-parent</artifactId>
+    <version>1.0.0</version>
+  </parent>
+  <artifactId>quiz-android</artifactId>
+  <name>quiz-android</name>
+  <description>
+    Android SQLiteDatabase repository. Compiled here against the android.jar stubs only to
+    check it builds; in a real app copy the sources into (or depend on) an Android library module.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>app.quiz</groupId>
+      <artifactId>quiz-core</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.google.android</groupId>
+      <artifactId>android</artifactId>
+      <version>4.1.1.4</version>
+      <scope>provided</scope>
+    </dependency>
+  </dependencies>
+</project>

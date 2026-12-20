@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Quiz" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#7B93FF</item>
+        <item name="colorOnPrimary">#0F1A47</item>
+        <item name="colorPrimaryContainer">#263366</item>
+        <item name="colorOnPrimaryContainer">#DCE2FF</item>
+        <item name="android:colorBackground">#12151C</item>
+        <item name="colorSurface">#1A1F2B</item>
+        <item name="android:statusBarColor">#1A1F2B</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

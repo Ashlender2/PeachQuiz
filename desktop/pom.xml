@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>app.quiz</groupId>
+    <artifactId>quiz-parent</artifactId>
+    <version>1.0.0</version>
+  </parent>
+  <artifactId>quiz-desktop</artifactId>
+  <name>quiz-desktop</name>
+  <description>PC implementation: JDBC + SQLite repository</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>app.quiz</groupId>
+      <artifactId>quiz-core</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <!-- bundles native SQLite for Windows/macOS/Linux; no network at runtime -->
+    <dependency>
+      <groupId>org.xerial</groupId>
+      <artifactId>sqlite-jdbc</artifactId>
+      <version>3.45.3.0</version>
+    </dependency>
+    <!-- reuse the repository-agnostic service tests and the sample generator from core -->
+    <dependency>
+      <groupId>app.quiz</groupId>
+      <artifactId>quiz-core</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
