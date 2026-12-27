@@ -221,7 +221,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:paddingBottom="24dp"
-            android:text="静心刷题 v1.0.0 · 纯离线运行 · 无网络权限"
+            android:text="静心刷题 v1.1.0 · 纯离线运行 · 无网络权限"
             android:textSize="12sp"
             android:textColor="@color/text_muted" />
     </LinearLayout>

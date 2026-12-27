@@ -47,7 +47,7 @@ public class ChapterActivity extends AppCompatActivity {
 
         tvSummary = findViewById(R.id.tv_ch_summary);
         rv = findViewById(R.id.rv_questions);
-        rv.setLayoutManager(new GridLayoutManager(this, 5));
+        rv.setLayoutManager(new GridLayoutManager(this, adaptiveSpan()));
         adapter = new Adapter();
         rv.setAdapter(adapter);
 
@@ -63,20 +63,37 @@ public class ChapterActivity extends AppCompatActivity {
             }
         });
 
-        findViewById(R.id.btn_reset_chapter).setOnClickListener(v ->
-                new MaterialAlertDialogBuilder(this)
-                        .setTitle("重刷本章")
-                        .setMessage("将本章全部题目重置为未做状态？（保留答题历史与错题记录）")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("确定", (d, w) ->
-                                QuizStore.get(this).run(
-                                        () -> QuizStore.get(this).service()
-                                                .resetChapterQuestionsToUndone(bankId, List.of(chapterId)),
-                                        res -> {
-                                            Snackbar.make(rv, "已重置 " + res.data + " 题", Snackbar.LENGTH_SHORT).show();
-                                            load();
-                                        }))
-                        .show());
+        findViewById(R.id.btn_reset_chapter).setOnClickListener(v -> {
+            String[] choices = {"重刷本章错题（保留答对题状态）", "重刷本章全部（全部重置为未做）"};
+            new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                    .setTitle("重刷本章")
+                    .setItems(choices, (d, which) -> {
+                        if (which == 0) {
+                            QuizStore.get(this).run(
+                                    () -> QuizStore.get(this).service()
+                                            .resetWrongQuestionsToUndone(bankId, List.of(chapterId)),
+                                    res -> {
+                                        QuizStore.snack(rv, "已重置本章 " + res.data + " 道错题");
+                                        load();
+                                    });
+                        } else {
+                            QuizStore.get(this).run(
+                                    () -> QuizStore.get(this).service()
+                                            .resetChapterQuestionsToUndone(bankId, List.of(chapterId)),
+                                    res -> {
+                                        QuizStore.snack(rv, "已重置本章全部 " + res.data + " 题");
+                                        load();
+                                    });
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        });
+    }
+
+    private int adaptiveSpan() {
+        float dp = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density;
+        return Math.max(4, Math.min(12, (int) ((dp - 24) / 68)));
     }
 
     @Override

@@ -170,6 +170,17 @@ class DocxBankParserTest {
     }
 
     @Test
+    void skipsExportedWrongChoiceLineOnImport() {
+        ParsedBank.Result r = machine.parse(List.of(
+                "一、章", "1. 题干", "A.甲", "B.乙", "答案：A", "错选：B", "解析：因为选A"));
+        assertTrue(r.errors().isEmpty(), r.errors().toString());
+        ParsedBank.Question q = r.chapters().get(0).questions().get(0);
+        assertEquals("A", q.answer());
+        assertEquals("因为选A", q.explanation());
+        assertEquals(null, q.lastWrongAnswer());
+    }
+
+    @Test
     void notADocxThrows() {
         assertThrows(IOException.class, () -> new DocxBankParser().parse(new ByteArrayInputStream("hello".getBytes())));
     }

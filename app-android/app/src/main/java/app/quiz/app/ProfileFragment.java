@@ -109,7 +109,7 @@ public class ProfileFragment extends Fragment {
                                 () -> QuizStore.get(requireContext()).service().deleteBank(b.id),
                                 res -> {
                                     if (!isAdded()) return;
-                                    Snackbar.make(requireView(), "已删除「" + b.name + "」", Snackbar.LENGTH_SHORT).show();
+                                    QuizStore.snack(requireView(), "已删除「" + b.name + "」");
                                     load();
                                 }))
                 .show();

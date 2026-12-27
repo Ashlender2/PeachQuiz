@@ -84,16 +84,31 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_reset_chapter"
             style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="46dp"
-            android:text="重刷本章" />
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="重刷本章"
+            app:autoSizeTextType="uniform"
+            app:autoSizeMinTextSize="10sp"
+            app:autoSizeMaxTextSize="14sp"
+            app:autoSizeStepGranularity="1sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_start_undone"
             android:layout_width="0dp"
             android:layout_height="46dp"
-            android:layout_weight="1"
+            android:layout_weight="1.6"
             android:layout_marginStart="10dp"
-            android:text="从下一未做题开始" />
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="从下一未做题开始"
+            app:autoSizeTextType="uniform"
+            app:autoSizeMinTextSize="10sp"
+            app:autoSizeMaxTextSize="14sp"
+            app:autoSizeStepGranularity="1sp" />
     </LinearLayout>
 </LinearLayout>

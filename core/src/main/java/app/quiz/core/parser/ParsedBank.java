@@ -9,7 +9,11 @@ public final class ParsedBank {
     }
 
     public record Question(int orderNo, String stem, Map<String, String> options,
-                           String answer, String explanation) {
+                           String answer, String explanation, String lastWrongAnswer) {
+        public Question(int orderNo, String stem, Map<String, String> options,
+                        String answer, String explanation) {
+            this(orderNo, stem, options, answer, explanation, null);
+        }
     }
 
     public record Chapter(String title, int orderNo, List<Question> questions) {

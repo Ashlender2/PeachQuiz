@@ -8,6 +8,7 @@ import app.quiz.core.service.Dto.QuestionBrief;
 import app.quiz.core.service.Dto.QuestionDetail;
 import app.quiz.core.service.Dto.Stats;
 import app.quiz.core.service.Dto.WrongQuestionView;
+import app.quiz.core.util.AnswerUtil;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -55,15 +56,20 @@ public class HomePanel extends JPanel {
     private String currentBankName = "";
     private long currentChapterId;
     private String currentChapterTitle = "";
-    private List<QuestionBrief> chapterOrder = new ArrayList<>();
+    private String activeCard = "banks";
+    private List<Long> questionIds = new ArrayList<>();
+    private final java.util.Map<Long, String> isolatedAnswers = new java.util.HashMap<>();
+    private boolean isolated = false;
+    private boolean memorizeMode = false;
+    private List<WrongQuestionView> currentWrongList = new ArrayList<>();
     private int currentIndex = 0;
     private QuestionDetail currentDetail;
     private final TreeSet<String> selected = new TreeSet<>();
     private AnswerMode mode;
 
     // Views
-    private final JPanel banksBody = new JPanel();
-    private final JPanel chaptersBody = new JPanel();
+    private final ScrollablePanel banksBody = new ScrollablePanel();
+    private final ScrollablePanel chaptersBody = new ScrollablePanel();
     private final JLabel chaptersHeader = new JLabel();
     private final JPanel previewGrid = new JPanel(new GridLayout(0, 8, 10, 10));
     private final JLabel previewHeader = new JLabel();
@@ -71,25 +77,36 @@ public class HomePanel extends JPanel {
 
     // Quiz view components
     private final JLabel quizHeader = new JLabel();
-    private final JButton btnMode = new JButton();
+    private final JButton btnSegPractice = new JButton("练习模式");
+    private final JButton btnSegQuick = new JButton("快刷模式");
+    private final JButton btnSegMemorize = new JButton("背题模式");
     private final JProgressBar quizPb = new JProgressBar(0, 100);
     private final JLabel qBadge = new JLabel();
     private final JLabel qPos = new JLabel();
-    private final JTextArea qStem = new JTextArea();
+    private final WrapTextArea qStem = new WrapTextArea();
     private final JPanel optionsBox = new JPanel();
     private final JButton btnSubmit = new JButton("确认提交");
-    private final JPanel resultCard = new JPanel();
+    private final JPanel resultCard = new JPanel() {
+        @Override
+        public Dimension getMaximumSize() {
+            return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+        }
+    };
     private final JLabel resultTitle = new JLabel();
-    private final JLabel resultAns = new JLabel();
-    private final JTextArea resultExp = new JTextArea();
+    private final WrapTextArea resultAns = new WrapTextArea();
+    private final WrapTextArea resultExp = new WrapTextArea();
     private final JButton btnPrev = new JButton("← 上一题");
     private final JButton btnNext = new JButton("下一题 →");
     private final JButton btnRedoOne = new JButton("重刷本题");
 
     // Wrong book components
     private final JLabel wrongHeader = new JLabel();
-    private final JPanel wrongChips = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-    private final JPanel wrongBody = new JPanel();
+    private final JPanel wrongChips = new JPanel(new WrapLayout(FlowLayout.LEFT, 12, 6));
+    private final Set<Long> checkedQids = new LinkedHashSet<>();
+    private final JCheckBox cbAll = new JCheckBox("全选");
+    private final JLabel selCount = new JLabel("未勾选（操作将作用于当前筛选范围内全部错题）");
+    private boolean updatingAll = false;
+    private final ScrollablePanel wrongBody = new ScrollablePanel();
     private final Set<Long> wrongFilter = new LinkedHashSet<>();
 
     public HomePanel(QuizPcApp app) {
@@ -130,7 +147,6 @@ public class HomePanel extends JPanel {
         if (banks.isEmpty()) {
             JPanel empty = Theme.card();
             empty.setLayout(new BoxLayout(empty, BoxLayout.Y_AXIS));
-            empty.setMaximumSize(new Dimension(520, 180));
             JLabel t = new JLabel("还没有已导入的题库");
             t.setFont(Theme.font(Font.BOLD, 17));
             t.setForeground(Theme.TEXT);
@@ -153,7 +169,6 @@ public class HomePanel extends JPanel {
                 JPanel card = Theme.card();
                 card.setLayout(new BorderLayout(0, 10));
                 card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 110));
 
                 JPanel top = new JPanel(new BorderLayout());
                 top.setOpaque(false);
@@ -193,7 +208,12 @@ public class HomePanel extends JPanel {
         }
         banksBody.revalidate();
         banksBody.repaint();
-        cards.show(container, "banks");
+        showCard("banks");
+    }
+
+    private void showCard(String name) {
+        activeCard = name;
+        cards.show(container, name);
     }
 
     // ------------------------------------------------------------------ Chapters
@@ -205,6 +225,8 @@ public class HomePanel extends JPanel {
         JPanel top = topBar(chaptersHeader, () -> showBanks());
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
+        JButton btnSync = new JButton("记录码");
+        btnSync.addActionListener(e -> showSyncDialog());
         JButton btnWrong = new JButton("错题本");
         btnWrong.addActionListener(e -> showWrongBook(currentBankId, currentBankName));
         JButton btnCont = primaryButton("继续刷题");
@@ -217,6 +239,7 @@ public class HomePanel extends JPanel {
             var q = n.question();
             showQuiz(q.chapterId(), q.chapterTitle(), q.id());
         });
+        actions.add(btnSync);
         actions.add(btnWrong);
         actions.add(btnCont);
         top.add(actions, BorderLayout.EAST);
@@ -241,7 +264,6 @@ public class HomePanel extends JPanel {
             JPanel card = Theme.card();
             card.setLayout(new BorderLayout(0, 8));
             card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 98));
 
             JLabel t = new JLabel(c.chapter().title);
             t.setFont(Theme.font(Font.BOLD, 16));
@@ -271,7 +293,7 @@ public class HomePanel extends JPanel {
         }
         chaptersBody.revalidate();
         chaptersBody.repaint();
-        cards.show(container, "chapters");
+        showCard("chapters");
     }
 
     // ------------------------------------------------------------------ Chapter preview
@@ -285,23 +307,34 @@ public class HomePanel extends JPanel {
         actions.setOpaque(false);
         JButton btnReset = new JButton("重刷本章");
         btnReset.addActionListener(e -> {
-            int ok = JOptionPane.showConfirmDialog(this, "将本章全部题目重置为未做？（保留答题历史与错题记录）",
-                    "重刷本章", JOptionPane.OK_CANCEL_OPTION);
-            if (ok == JOptionPane.OK_OPTION) {
+            Object[] opts = {"重刷本章错题", "重刷本章全部", "取消"};
+            int pick = JOptionPane.showOptionDialog(this,
+                    "请选择重刷范围（保留答题历史与错题记录）：",
+                    "重刷本章",
+                    JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.QUESTION_MESSAGE,
+                    null, opts, opts[0]);
+            if (pick == 0) {
+                var r = app.service().resetWrongQuestionsToUndone(currentBankId, List.of(currentChapterId));
+                app.toast("已重置本章 " + r.data + " 道错题");
+                showPreview(currentChapterId, currentChapterTitle);
+            } else if (pick == 1) {
                 var r = app.service().resetChapterQuestionsToUndone(currentBankId, List.of(currentChapterId));
-                app.toast("已重置 " + r.data + " 题");
+                app.toast("已重置本章全部 " + r.data + " 题");
                 showPreview(currentChapterId, currentChapterTitle);
             }
         });
         JButton btnStart = primaryButton("从下一未做开始");
         btnStart.addActionListener(e -> {
-            for (QuestionBrief q : chapterOrder) {
+            var list = app.service().listChapterQuestions(currentBankId, currentChapterId).data;
+            if (list == null || list.isEmpty()) return;
+            for (QuestionBrief q : list) {
                 if (q.status() == QuestionStatus.UNDONE) {
                     showQuiz(currentChapterId, currentChapterTitle, q.id());
                     return;
                 }
             }
-            if (!chapterOrder.isEmpty()) showQuiz(currentChapterId, currentChapterTitle, chapterOrder.get(0).id());
+            showQuiz(currentChapterId, currentChapterTitle, list.get(0).id());
         });
         actions.add(btnReset);
         actions.add(btnStart);
@@ -318,6 +351,15 @@ public class HomePanel extends JPanel {
         JPanel gridWrap = new JPanel(new BorderLayout());
         gridWrap.setOpaque(false);
         gridWrap.add(previewGrid, BorderLayout.NORTH);
+        gridWrap.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent e) {
+                int cols = Math.max(4, Math.min(16, (gridWrap.getWidth() + 10) / 78));
+                if (((GridLayout) previewGrid.getLayout()).getColumns() != cols) {
+                    ((GridLayout) previewGrid.getLayout()).setColumns(cols);
+                    previewGrid.revalidate();
+                }
+            }
+        });
         previewGrid.setOpaque(false);
         body.add(scroll(gridWrap), BorderLayout.CENTER);
         p.add(body, BorderLayout.CENTER);
@@ -329,7 +371,7 @@ public class HomePanel extends JPanel {
         currentChapterTitle = title;
         previewHeader.setText(title);
         var res = app.service().listChapterQuestions(currentBankId, chapterId);
-        chapterOrder = res.success && res.data != null ? res.data : List.of();
+        List<QuestionBrief> chapterOrder = res.success && res.data != null ? res.data : List.of();
         previewGrid.removeAll();
         int done = 0;
         for (QuestionBrief q : chapterOrder) {
@@ -354,9 +396,14 @@ public class HomePanel extends JPanel {
         }
         previewSummary.setText("共 " + chapterOrder.size() + " 题 · 已做 " + done + " · 未做 "
                 + (chapterOrder.size() - done) + "    点击题号进入刷题界面");
+        int availW = previewGrid.getParent() != null && previewGrid.getParent().getWidth() > 0
+                ? previewGrid.getParent().getWidth()
+                : Math.max(480, getWidth() - 64);
+        int cols = Math.max(4, Math.min(16, (availW + 10) / 78));
+        ((GridLayout) previewGrid.getLayout()).setColumns(cols);
         previewGrid.revalidate();
         previewGrid.repaint();
-        cards.show(container, "preview");
+        showCard("preview");
     }
 
     // ------------------------------------------------------------------ Quiz
@@ -365,14 +412,22 @@ public class HomePanel extends JPanel {
         JPanel p = new JPanel(new BorderLayout());
         p.setBackground(Theme.BG);
 
-        JPanel top = topBar(quizHeader, () -> showPreview(currentChapterId, currentChapterTitle));
-        btnMode.addActionListener(e -> {
-            mode = mode == AnswerMode.PRACTICE ? AnswerMode.QUICK : AnswerMode.PRACTICE;
-            app.setDefaultMode(mode);
-            updateModeBtn();
-            updateSubmitBtn();
+        JPanel top = topBar(quizHeader, () -> {
+            if (isolated) returnToWrongBook();
+            else showPreview(currentChapterId, currentChapterTitle);
         });
-        top.add(btnMode, BorderLayout.EAST);
+        JPanel modeBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        modeBar.setOpaque(false);
+        btnSegPractice.setFocusable(false);
+        btnSegQuick.setFocusable(false);
+        btnSegMemorize.setFocusable(false);
+        btnSegPractice.addActionListener(e -> switchQuizMode(QuizPcApp.StudyMode.PRACTICE));
+        btnSegQuick.addActionListener(e -> switchQuizMode(QuizPcApp.StudyMode.QUICK));
+        btnSegMemorize.addActionListener(e -> switchQuizMode(QuizPcApp.StudyMode.MEMORIZE));
+        modeBar.add(btnSegPractice);
+        modeBar.add(btnSegQuick);
+        modeBar.add(btnSegMemorize);
+        top.add(modeBar, BorderLayout.EAST);
 
         JPanel north = new JPanel(new BorderLayout());
         north.add(top, BorderLayout.NORTH);
@@ -383,14 +438,18 @@ public class HomePanel extends JPanel {
         north.add(quizPb, BorderLayout.SOUTH);
         p.add(north, BorderLayout.NORTH);
 
-        JPanel center = new JPanel();
+        ScrollablePanel center = new ScrollablePanel();
         center.setLayout(new BoxLayout(center, BoxLayout.Y_AXIS));
         center.setBackground(Theme.BG);
-        center.setBorder(BorderFactory.createEmptyBorder(22, 32, 24, 32));
+        center.setBorder(BorderFactory.createEmptyBorder(22, 28, 24, 28));
 
-        JPanel meta = new JPanel(new BorderLayout());
+        JPanel meta = new JPanel(new BorderLayout()) {
+            @Override
+            public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+            }
+        };
         meta.setOpaque(false);
-        meta.setMaximumSize(new Dimension(860, 26));
         qBadge.setFont(Theme.font(Font.BOLD, 12));
         qBadge.setForeground(Theme.PRIMARY);
         qPos.setFont(Theme.font(Font.PLAIN, 12));
@@ -398,20 +457,18 @@ public class HomePanel extends JPanel {
         meta.add(qBadge, BorderLayout.WEST);
         meta.add(qPos, BorderLayout.EAST);
 
-        qStem.setEditable(false);
-        qStem.setLineWrap(true);
-        qStem.setWrapStyleWord(true);
-        qStem.setOpaque(false);
         qStem.setFont(Theme.font(Font.BOLD, 18));
         qStem.setForeground(Theme.TEXT);
-        qStem.setMaximumSize(new Dimension(860, 300));
         qStem.setAlignmentX(JComponent.LEFT_ALIGNMENT);
 
         optionsBox.setLayout(new BoxLayout(optionsBox, BoxLayout.Y_AXIS));
         optionsBox.setOpaque(false);
-        optionsBox.setMaximumSize(new Dimension(860, 600));
         optionsBox.setAlignmentX(JComponent.LEFT_ALIGNMENT);
 
+        btnPrev.setFocusable(false);
+        btnNext.setFocusable(false);
+        btnRedoOne.setFocusable(false);
+        btnSubmit.setFocusable(false);
         btnSubmit.setBackground(Theme.PRIMARY);
         btnSubmit.setForeground(Color.WHITE);
         btnSubmit.setFont(Theme.font(Font.BOLD, 14));
@@ -421,17 +478,15 @@ public class HomePanel extends JPanel {
         btnSubmit.addActionListener(e -> submitSelected());
 
         resultCard.setLayout(new BoxLayout(resultCard, BoxLayout.Y_AXIS));
-        resultCard.setMaximumSize(new Dimension(860, 400));
         resultCard.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         resultTitle.setFont(Theme.font(Font.BOLD, 16));
+        resultTitle.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         resultAns.setFont(Theme.font(Font.PLAIN, 14));
         resultAns.setForeground(Theme.TEXT);
-        resultExp.setEditable(false);
-        resultExp.setLineWrap(true);
-        resultExp.setWrapStyleWord(true);
-        resultExp.setOpaque(false);
+        resultAns.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         resultExp.setFont(Theme.font(Font.PLAIN, 14));
         resultExp.setForeground(Theme.TEXT);
+        resultExp.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         resultCard.add(resultTitle);
         resultCard.add(Box.createVerticalStrut(6));
         resultCard.add(resultAns);
@@ -439,6 +494,7 @@ public class HomePanel extends JPanel {
         JLabel el = new JLabel("解析");
         el.setFont(Theme.font(Font.BOLD, 12));
         el.setForeground(Theme.TEXT_SUB);
+        el.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         resultCard.add(el);
         resultCard.add(Box.createVerticalStrut(4));
         resultCard.add(resultExp);
@@ -464,12 +520,19 @@ public class HomePanel extends JPanel {
             if (currentIndex > 0) loadQuestion(currentIndex - 1);
         });
         btnNext.addActionListener(e -> {
-            if (currentIndex + 1 < chapterOrder.size()) loadQuestion(currentIndex + 1);
+            if (currentIndex + 1 < questionIds.size()) loadQuestion(currentIndex + 1);
         });
         btnRedoOne.addActionListener(e -> {
             if (currentDetail == null) return;
-            app.service().resetSingleQuestion(currentBankId, currentDetail.question().id());
-            loadQuestion(currentIndex);
+            long qid = currentDetail.question().id();
+            if (isolated) {
+                isolatedAnswers.remove(qid);
+                selected.clear();
+                renderQuiz();
+            } else {
+                app.service().resetSingleQuestion(currentBankId, qid);
+                loadQuestion(currentIndex);
+            }
         });
         JPanel mid = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
         mid.setOpaque(false);
@@ -481,83 +544,162 @@ public class HomePanel extends JPanel {
         return p;
     }
 
+    private void switchQuizMode(QuizPcApp.StudyMode target) {
+        if (target == QuizPcApp.StudyMode.MEMORIZE) {
+            memorizeMode = true;
+            if (!isolated) app.setDefaultStudyMode(target);
+            else app.toast("已切到背题模式（直看答案解析，不标记完成）");
+        } else {
+            memorizeMode = false;
+            mode = target == QuizPcApp.StudyMode.QUICK ? AnswerMode.QUICK : AnswerMode.PRACTICE;
+            if (!isolated) app.setDefaultStudyMode(target);
+            else app.toast("当前模式：" + target.label);
+        }
+        updateModeBtn();
+        if (!questionIds.isEmpty()) {
+            loadQuestion(currentIndex);
+        }
+    }
+
     private void showQuiz(long chapterId, String chapterTitle, long questionId) {
+        isolated = false;
+        QuizPcApp.StudyMode sm = app.defaultStudyMode();
+        memorizeMode = sm == QuizPcApp.StudyMode.MEMORIZE;
+        mode = sm == QuizPcApp.StudyMode.QUICK ? AnswerMode.QUICK : AnswerMode.PRACTICE;
+        isolatedAnswers.clear();
         currentChapterId = chapterId;
         currentChapterTitle = chapterTitle;
         quizHeader.setText(chapterTitle);
-        mode = app.defaultMode();
         updateModeBtn();
         var res = app.service().listChapterQuestions(currentBankId, chapterId);
-        chapterOrder = res.success && res.data != null ? res.data : List.of();
+        questionIds = new ArrayList<>();
         currentIndex = 0;
-        for (int i = 0; i < chapterOrder.size(); i++) {
-            if (chapterOrder.get(i).id() == questionId) {
-                currentIndex = i;
-                break;
+        if (res.success && res.data != null) {
+            for (int i = 0; i < res.data.size(); i++) {
+                long id = res.data.get(i).id();
+                questionIds.add(id);
+                if (id == questionId) currentIndex = i;
             }
         }
+        if (questionIds.isEmpty()) return;
         loadQuestion(currentIndex);
-        cards.show(container, "quiz");
+        showCard("quiz");
+        requestFocusInWindow();
+    }
+
+    private void showIsolatedWrongQuiz(long startQid, boolean reviewMode, List<WrongQuestionView> scope) {
+        if (scope.isEmpty()) {
+            app.toast("当前范围内没有错题");
+            return;
+        }
+        isolated = true;
+        memorizeMode = reviewMode;
+        isolatedAnswers.clear();
+        mode = app.defaultMode();
+        quizHeader.setText(reviewMode ? "错题复盘" : "独立错题练习");
+        updateModeBtn();
+        questionIds = new ArrayList<>();
+        currentIndex = 0;
+        for (int i = 0; i < scope.size(); i++) {
+            long id = scope.get(i).question().id;
+            questionIds.add(id);
+            if (id == startQid) currentIndex = i;
+        }
+        loadQuestion(currentIndex);
+        showCard("quiz");
+        requestFocusInWindow();
     }
 
     private void loadQuestion(int idx) {
         currentIndex = idx;
-        long qid = chapterOrder.get(idx).id();
-        currentDetail = app.service().getQuestionDetail(currentBankId, qid).data;
+        long qid = questionIds.get(idx);
+        boolean needAns = memorizeMode || isolated;
+        currentDetail = needAns
+                ? app.service().getQuestionForMemorize(currentBankId, qid).data
+                : app.service().getQuestionDetail(currentBankId, qid).data;
         selected.clear();
         renderQuiz();
+    }
+
+    private boolean isShowingAnswer() {
+        if (currentDetail == null) return false;
+        if (memorizeMode) return true;
+        if (isolated) return isolatedAnswers.containsKey(currentDetail.question().id());
+        return currentDetail.status() == QuestionStatus.DONE;
     }
 
     private void renderQuiz() {
         if (currentDetail == null) return;
         var q = currentDetail.question();
-        boolean done = currentDetail.status() == QuestionStatus.DONE;
-        qBadge.setText((q.multiple() ? "多选题" : "单选题") + " · " + (done ? "已完成" : "未完成"));
-        qPos.setText((currentIndex + 1) + " / " + chapterOrder.size());
-        quizPb.setValue(chapterOrder.isEmpty() ? 0 : Math.round((currentIndex + 1) * 100f / chapterOrder.size()));
+        boolean showAns = isShowingAnswer();
+        boolean mainDone = currentDetail.status() == QuestionStatus.DONE;
+        String statusText;
+        if (isolated) statusText = "独立错题练习";
+        else if (memorizeMode) statusText = mainDone ? "已完成 · 背题浏览" : "未完成 · 背题浏览";
+        else statusText = mainDone ? "已完成" : "未完成";
+        qBadge.setText((q.multiple() ? "多选题" : "单选题") + " · " + statusText);
+        qPos.setText((currentIndex + 1) + " / " + questionIds.size());
+        quizPb.setValue(questionIds.isEmpty() ? 0 : Math.round((currentIndex + 1) * 100f / questionIds.size()));
         qStem.setText(q.orderNo() + ". " + q.stem());
 
         btnPrev.setEnabled(currentIndex > 0);
-        btnNext.setEnabled(currentIndex + 1 < chapterOrder.size());
-        btnRedoOne.setVisible(done);
+        btnNext.setEnabled(currentIndex + 1 < questionIds.size());
+        boolean canRedo = isolated ? isolatedAnswers.containsKey(q.id()) : (!memorizeMode && mainDone);
+        btnRedoOne.setVisible(canRedo);
 
-        renderOptions();
-        updateSubmitBtn();
+        renderOptions(showAns);
+        updateSubmitBtn(showAns);
 
-        resultCard.setVisible(done);
-        if (done) {
-            boolean ok = Boolean.TRUE.equals(currentDetail.isCorrect());
-            resultCard.setBackground(ok ? Theme.CORRECT_BG : Theme.WRONG_BG);
-            resultCard.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(ok ? Theme.CORRECT_STROKE : Theme.WRONG_STROKE, 1, true),
-                    BorderFactory.createEmptyBorder(14, 18, 14, 18)));
-            resultTitle.setText(ok ? "回答正确" : "回答错误");
-            resultTitle.setForeground(ok ? Theme.CORRECT : Theme.WRONG);
-            resultAns.setText("你的答案：" + currentDetail.userAnswer() + "    正确答案：" + currentDetail.correctAnswer());
+        resultCard.setVisible(showAns);
+        if (showAns) {
+            String userAns = isolated ? isolatedAnswers.get(q.id()) : currentDetail.userAnswer();
+            if (memorizeMode && (!isolated || userAns == null)) {
+                resultCard.setBackground(Theme.PRIMARY_BG);
+                resultCard.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(Theme.PRIMARY, 1, true),
+                        BorderFactory.createEmptyBorder(14, 18, 14, 18)));
+                resultTitle.setText("背题模式 · 参考答案");
+                resultTitle.setForeground(Theme.PRIMARY);
+                resultAns.setText("正确答案：" + currentDetail.correctAnswer()
+                        + (userAns != null ? "    上次作答：" + userAns : ""));
+            } else {
+                boolean ok = AnswerUtil.normalize(userAns).equals(currentDetail.correctAnswer());
+                resultCard.setBackground(ok ? Theme.CORRECT_BG : Theme.WRONG_BG);
+                resultCard.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(ok ? Theme.CORRECT_STROKE : Theme.WRONG_STROKE, 1, true),
+                        BorderFactory.createEmptyBorder(14, 18, 14, 18)));
+                resultTitle.setText(ok ? "回答正确" : "回答错误");
+                resultTitle.setForeground(ok ? Theme.CORRECT : Theme.WRONG);
+                resultAns.setText("你的答案：" + userAns + "    正确答案：" + currentDetail.correctAnswer());
+            }
             resultExp.setText(currentDetail.explanation());
         }
         revalidate();
         repaint();
     }
 
-    private void renderOptions() {
+    private void renderOptions(boolean showAns) {
         optionsBox.removeAll();
         var q = currentDetail.question();
-        boolean done = currentDetail.status() == QuestionStatus.DONE;
-        String correct = done && currentDetail.correctAnswer() != null ? currentDetail.correctAnswer() : "";
-        String user = done && currentDetail.userAnswer() != null ? currentDetail.userAnswer() : "";
+        String correct = showAns && currentDetail.correctAnswer() != null ? currentDetail.correctAnswer() : "";
+        String user = showAns ? (isolated ? isolatedAnswers.get(q.id()) : currentDetail.userAnswer()) : null;
+        if (user == null) user = "";
 
         for (Map.Entry<String, String> e : q.options().entrySet()) {
             String key = e.getKey();
-            JPanel row = new JPanel(new BorderLayout(12, 0));
-            row.setMaximumSize(new Dimension(860, 120));
+            JPanel row = new JPanel(new BorderLayout(12, 0)) {
+                @Override
+                public Dimension getMaximumSize() {
+                    return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+                }
+            };
             row.setAlignmentX(JComponent.LEFT_ALIGNMENT);
 
             Color bg = Theme.SURFACE, border = Theme.STROKE, keyColor = Theme.TEXT_SUB;
-            if (done) {
+            if (showAns) {
                 if (correct.contains(key)) {
                     bg = Theme.CORRECT_BG; border = Theme.CORRECT; keyColor = Theme.CORRECT;
-                } else if (user.contains(key)) {
+                } else if (!memorizeMode && user.contains(key)) {
                     bg = Theme.WRONG_BG; border = Theme.WRONG; keyColor = Theme.WRONG;
                 }
             } else if (selected.contains(key)) {
@@ -565,47 +707,54 @@ public class HomePanel extends JPanel {
             }
             row.setBackground(bg);
             row.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(border, selected.contains(key) || done ? 2 : 1, true),
+                    BorderFactory.createLineBorder(border, selected.contains(key) || showAns ? 2 : 1, true),
                     BorderFactory.createEmptyBorder(12, 16, 12, 16)));
 
             JLabel k = new JLabel(key);
             k.setFont(Theme.font(Font.BOLD, 15));
             k.setForeground(keyColor);
+            k.setVerticalAlignment(JLabel.TOP);
             k.setPreferredSize(new Dimension(24, 24));
-            JLabel t = new JLabel("<html>" + esc(e.getValue()) + "</html>");
-            t.setFont(Theme.font(Font.PLAIN, 15));
-            t.setForeground(Theme.TEXT);
+            WrapTextArea t = new WrapTextArea(e.getValue(), Theme.font(Font.PLAIN, 15), Theme.TEXT);
             row.add(k, BorderLayout.WEST);
             row.add(t, BorderLayout.CENTER);
-            if (!done) {
-                row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                row.addMouseListener(new MouseAdapter() {
+            if (!showAns) {
+                Cursor hand = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
+                row.setCursor(hand);
+                t.setCursor(hand);
+                MouseAdapter click = new MouseAdapter() {
                     @Override public void mouseClicked(MouseEvent ev) {
                         onOptionTap(key);
                     }
-                });
+                };
+                row.addMouseListener(click);
+                t.addMouseListener(click);
             }
             optionsBox.add(row);
             optionsBox.add(Box.createVerticalStrut(10));
         }
+        optionsBox.revalidate();
+        optionsBox.repaint();
     }
 
     private void onOptionTap(String key) {
-        if (currentDetail == null || currentDetail.status() == QuestionStatus.DONE) return;
+        if (currentDetail == null || isShowingAnswer()) return;
         if (currentDetail.question().multiple()) {
             if (selected.contains(key)) selected.remove(key);
             else selected.add(key);
-            renderOptions();
-            updateSubmitBtn();
+            renderOptions(false);
+            updateSubmitBtn(false);
         } else {
             selected.clear();
             selected.add(key);
             if (mode == AnswerMode.QUICK) {
                 submitSelected();
             } else {
-                renderOptions();
-                updateSubmitBtn();
-                app.service().submitAnswer(currentBankId, currentDetail.question().id(), key, AnswerMode.PRACTICE, false);
+                renderOptions(false);
+                updateSubmitBtn(false);
+                if (!isolated) {
+                    app.service().submitAnswer(currentBankId, currentDetail.question().id(), key, AnswerMode.PRACTICE, false);
+                }
             }
         }
     }
@@ -614,6 +763,11 @@ public class HomePanel extends JPanel {
         if (currentDetail == null || selected.isEmpty()) return;
         StringBuilder sb = new StringBuilder();
         for (String s : selected) sb.append(s);
+        if (isolated) {
+            isolatedAnswers.put(currentDetail.question().id(), AnswerUtil.normalize(sb.toString()));
+            renderQuiz();
+            return;
+        }
         var sr = app.service().submitAnswer(currentBankId, currentDetail.question().id(), sb.toString(), mode, true);
         if (sr.success) {
             currentDetail = app.service().getQuestionDetail(currentBankId, currentDetail.question().id()).data;
@@ -622,16 +776,28 @@ public class HomePanel extends JPanel {
     }
 
     private void updateModeBtn() {
-        btnMode.setText(mode == AnswerMode.QUICK ? "快刷模式（选完即批）" : "练习模式（确认批改）");
+        styleSegButton(btnSegPractice, !memorizeMode && mode == AnswerMode.PRACTICE);
+        styleSegButton(btnSegQuick, !memorizeMode && mode == AnswerMode.QUICK);
+        styleSegButton(btnSegMemorize, memorizeMode);
     }
 
-    private void updateSubmitBtn() {
-        if (currentDetail == null || currentDetail.status() == QuestionStatus.DONE) {
+    private static void styleSegButton(JButton b, boolean active) {
+        b.setBackground(active ? Theme.PRIMARY : Theme.SURFACE);
+        b.setForeground(active ? Color.WHITE : Theme.TEXT);
+        b.setFont(Theme.font(active ? Font.BOLD : Font.PLAIN, 13));
+    }
+
+    private void updateSubmitBtn(boolean showAns) {
+        if (currentDetail == null || showAns) {
             btnSubmit.setVisible(false);
             return;
         }
         btnSubmit.setVisible(mode == AnswerMode.PRACTICE || currentDetail.question().multiple());
         btnSubmit.setEnabled(!selected.isEmpty());
+    }
+
+    private boolean isQuizActive() {
+        return isShowing() && "quiz".equals(activeCard);
     }
 
     void installKeyBindings() {
@@ -652,7 +818,7 @@ public class HomePanel extends JPanel {
             im.put(kb.get(a), a.name());
             am.put(a.name(), new AbstractAction() {
                 @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                    if (currentDetail != null && currentDetail.question().options().containsKey(letter)) {
+                    if (isQuizActive() && currentDetail != null && currentDetail.question().options().containsKey(letter)) {
                         onOptionTap(letter);
                     }
                 }
@@ -661,19 +827,19 @@ public class HomePanel extends JPanel {
         im.put(kb.get(KeyBindings.Action.SUBMIT), "SUBMIT");
         am.put("SUBMIT", new AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (btnSubmit.isVisible() && btnSubmit.isEnabled()) submitSelected();
+                if (isQuizActive() && btnSubmit.isVisible() && btnSubmit.isEnabled()) submitSelected();
             }
         });
         im.put(kb.get(KeyBindings.Action.PREV), "PREV");
         am.put("PREV", new AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (currentIndex > 0) loadQuestion(currentIndex - 1);
+                if (isQuizActive() && currentIndex > 0) loadQuestion(currentIndex - 1);
             }
         });
         im.put(kb.get(KeyBindings.Action.NEXT), "NEXT");
         am.put("NEXT", new AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (currentIndex + 1 < chapterOrder.size()) loadQuestion(currentIndex + 1);
+                if (isQuizActive() && currentIndex + 1 < questionIds.size()) loadQuestion(currentIndex + 1);
             }
         });
     }
@@ -686,13 +852,35 @@ public class HomePanel extends JPanel {
         JPanel top = topBar(wrongHeader, () -> showBank(currentBankId, currentBankName));
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
-        JButton btnReset = new JButton("重刷选中章节错题");
-        btnReset.addActionListener(e -> {
-            var r = app.service().resetWrongQuestionsToUndone(currentBankId, new ArrayList<>(wrongFilter));
-            app.toast(r.success ? "已重置 " + r.data + " 道错题为未做" : r.message);
+        JButton btnClear = new JButton("清除已选错题");
+        btnClear.setForeground(Theme.WRONG);
+        btnClear.addActionListener(e -> {
+            List<WrongQuestionView> scope = actionScope();
+            if (scope.isEmpty()) {
+                app.toast("当前范围内没有可清除的错题");
+                return;
+            }
+            int ok = JOptionPane.showConfirmDialog(this,
+                    "确定清除 " + scope.size() + " 道错题吗？（保留主线答题记录）",
+                    "清除错题", JOptionPane.OK_CANCEL_OPTION);
+            if (ok == JOptionPane.OK_OPTION) {
+                List<Long> ids = new ArrayList<>();
+                for (WrongQuestionView v : scope) ids.add(v.question().id);
+                var r = app.service().clearWrongQuestionsByIds(currentBankId, ids);
+                if (r.success) {
+                    app.toast("已清除 " + r.data + " 道错题");
+                    checkedQids.clear();
+                    returnToWrongBook();
+                } else {
+                    app.toastError("清除失败：" + r.message);
+                }
+            }
         });
+        JButton btnReset = new JButton("重刷错题");
+        btnReset.addActionListener(e -> showIsolatedWrongQuiz(-1, false, actionScope()));
         JButton btnExport = primaryButton("导出 .docx");
         btnExport.addActionListener(e -> exportWrong());
+        actions.add(btnClear);
         actions.add(btnReset);
         actions.add(btnExport);
         top.add(actions, BorderLayout.EAST);
@@ -703,7 +891,32 @@ public class HomePanel extends JPanel {
         wrongChips.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.STROKE),
                 BorderFactory.createEmptyBorder(6, 20, 8, 20)));
-        north.add(wrongChips, BorderLayout.SOUTH);
+        wrongChips.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent e) {
+                wrongChips.revalidate();
+            }
+        });
+        JPanel selBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 6));
+        selBar.setBackground(Theme.SURFACE);
+        selBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.STROKE));
+        cbAll.setOpaque(false);
+        cbAll.setFont(Theme.font(Font.BOLD, 13));
+        cbAll.addActionListener(e -> {
+            if (updatingAll) return;
+            checkedQids.clear();
+            if (cbAll.isSelected()) {
+                for (WrongQuestionView v : currentWrongList) checkedQids.add(v.question().id);
+            }
+            reloadWrongList();
+        });
+        selCount.setFont(Theme.font(Font.PLAIN, 12));
+        selCount.setForeground(Theme.TEXT_SUB);
+        selBar.add(cbAll);
+        selBar.add(selCount);
+        JPanel sub = new JPanel(new BorderLayout());
+        sub.add(wrongChips, BorderLayout.NORTH);
+        sub.add(selBar, BorderLayout.SOUTH);
+        north.add(sub, BorderLayout.SOUTH);
         p.add(north, BorderLayout.NORTH);
 
         wrongBody.setLayout(new BoxLayout(wrongBody, BoxLayout.Y_AXIS));
@@ -718,6 +931,7 @@ public class HomePanel extends JPanel {
         currentBankName = bankName;
         wrongHeader.setText(bankName + " · 错题本");
         wrongFilter.clear();
+        checkedQids.clear();
         wrongChips.removeAll();
         var chapters = app.service().listChapters(bankId).data;
         if (chapters != null) {
@@ -728,41 +942,48 @@ public class HomePanel extends JPanel {
                 cb.addActionListener(e -> {
                     if (cb.isSelected()) wrongFilter.add(c.chapter().id);
                     else wrongFilter.remove(c.chapter().id);
+                    checkedQids.clear();
                     reloadWrongList();
                 });
                 wrongChips.add(cb);
             }
         }
         reloadWrongList();
-        cards.show(container, "wrong");
+        showCard("wrong");
     }
 
     private void reloadWrongList() {
         wrongBody.removeAll();
         var res = app.service().listWrongQuestions(currentBankId, new ArrayList<>(wrongFilter));
-        List<WrongQuestionView> list = res.success && res.data != null ? res.data : List.of();
-        if (list.isEmpty()) {
+        currentWrongList = res.success && res.data != null ? res.data : List.of();
+        Set<Long> alive = new LinkedHashSet<>();
+        for (WrongQuestionView v : currentWrongList) alive.add(v.question().id);
+        checkedQids.retainAll(alive);
+        if (currentWrongList.isEmpty()) {
             JLabel empty = new JLabel("当前筛选范围内没有错题");
             empty.setFont(Theme.font(Font.PLAIN, 14));
             empty.setForeground(Theme.TEXT_SUB);
             wrongBody.add(empty);
         } else {
-            for (WrongQuestionView w : list) {
+            for (WrongQuestionView w : currentWrongList) {
                 JPanel c = Theme.card();
                 c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
-                c.setMaximumSize(new Dimension(Integer.MAX_VALUE, 200));
-                JLabel meta = new JLabel(w.chapterTitle() + " · 第 " + w.question().orderNo + " 题 · 错 " + w.record().wrongCount + " 次");
+                Cursor hand = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
+                c.setCursor(hand);
+                JLabel meta = new JLabel(w.chapterTitle() + " · 第 " + w.question().orderNo + " 题 · 错 " + w.record().wrongCount + " 次（点击复盘）");
                 meta.setFont(Theme.font(Font.PLAIN, 12));
                 meta.setForeground(Theme.WRONG);
-                JLabel stem = new JLabel("<html>" + esc(w.question().stem) + "</html>");
-                stem.setFont(Theme.font(Font.BOLD, 14));
-                stem.setForeground(Theme.TEXT);
+                meta.setAlignmentX(JComponent.LEFT_ALIGNMENT);
+                WrapTextArea stem = new WrapTextArea(w.question().stem, Theme.font(Font.BOLD, 14), Theme.TEXT);
+                stem.setAlignmentX(JComponent.LEFT_ALIGNMENT);
+                stem.setCursor(hand);
                 JLabel ans = new JLabel("答案：" + w.question().answer + "（上次选 " + w.record().lastUserAnswer + "）");
                 ans.setFont(Theme.font(Font.PLAIN, 13));
                 ans.setForeground(Theme.CORRECT);
-                JLabel exp = new JLabel("<html>解析：" + esc(w.question().explanation) + "</html>");
-                exp.setFont(Theme.font(Font.PLAIN, 12));
-                exp.setForeground(Theme.TEXT_SUB);
+                ans.setAlignmentX(JComponent.LEFT_ALIGNMENT);
+                WrapTextArea exp = new WrapTextArea("解析：" + w.question().explanation, Theme.font(Font.PLAIN, 12), Theme.TEXT_SUB);
+                exp.setAlignmentX(JComponent.LEFT_ALIGNMENT);
+                exp.setCursor(hand);
                 c.add(meta);
                 c.add(Box.createVerticalStrut(6));
                 c.add(stem);
@@ -770,12 +991,119 @@ public class HomePanel extends JPanel {
                 c.add(ans);
                 c.add(Box.createVerticalStrut(4));
                 c.add(exp);
-                wrongBody.add(c);
+                MouseAdapter openReview = new MouseAdapter() {
+                    @Override public void mouseClicked(MouseEvent e) {
+                        showIsolatedWrongQuiz(w.question().id, true, currentWrongList);
+                    }
+                };
+                c.addMouseListener(openReview);
+                stem.addMouseListener(openReview);
+                exp.addMouseListener(openReview);
+                JCheckBox cb = new JCheckBox();
+                cb.setOpaque(false);
+                cb.setSelected(checkedQids.contains(w.question().id));
+                cb.setToolTipText("勾选后，清除 / 重刷 / 导出只作用于已勾选的错题");
+                cb.addActionListener(e -> {
+                    long id = w.question().id;
+                    if (cb.isSelected()) checkedQids.add(id);
+                    else checkedQids.remove(id);
+                    updateSelectionLabel();
+                });
+                JPanel row = new JPanel(new BorderLayout(6, 0)) {
+                    @Override
+                    public Dimension getMaximumSize() {
+                        return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+                    }
+                };
+                row.setOpaque(false);
+                row.add(cb, BorderLayout.WEST);
+                row.add(c, BorderLayout.CENTER);
+                wrongBody.add(row);
                 wrongBody.add(Box.createVerticalStrut(10));
             }
         }
+        updateSelectionLabel();
         wrongBody.revalidate();
         wrongBody.repaint();
+    }
+
+    private void updateSelectionLabel() {
+        updatingAll = true;
+        cbAll.setSelected(!currentWrongList.isEmpty() && checkedQids.size() == currentWrongList.size());
+        updatingAll = false;
+        selCount.setText(checkedQids.isEmpty()
+                ? "未勾选（操作将作用于当前筛选范围内全部 " + currentWrongList.size() + " 道错题）"
+                : "已勾选 " + checkedQids.size() + " / " + currentWrongList.size() + " 题");
+    }
+
+    /** Checked questions if any are checked, otherwise every question in the current chapter filter. */
+    private List<WrongQuestionView> actionScope() {
+        if (checkedQids.isEmpty()) return currentWrongList;
+        List<WrongQuestionView> out = new ArrayList<>();
+        for (WrongQuestionView v : currentWrongList) {
+            if (checkedQids.contains(v.question().id)) out.add(v);
+        }
+        return out;
+    }
+
+    /** Back from an isolated quiz: keep chapter filter and checked rows. */
+    private void returnToWrongBook() {
+        wrongHeader.setText(currentBankName + " · 错题本");
+        reloadWrongList();
+        showCard("wrong");
+    }
+
+    private void showSyncDialog() {
+        Object[] opts = {"导出记录码（SHA256 校验）", "导入记录码同步进度", "取消"};
+        int pick = JOptionPane.showOptionDialog(this, "选择记录码操作：", "进度记录码同步",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opts, opts[0]);
+        if (pick == 0) {
+            var res = app.service().exportProgressCode(currentBankId);
+            if (!res.success || res.data == null) {
+                app.toastError("导出失败：" + res.message);
+                return;
+            }
+            javax.swing.JDialog dlg = new javax.swing.JDialog(
+                    javax.swing.SwingUtilities.getWindowAncestor(this), "导出记录码（SHA256 校验）");
+            dlg.setSize(600, 320);
+            dlg.setLocationRelativeTo(this);
+            dlg.setLayout(new BorderLayout());
+            JTextArea area = new JTextArea(res.data);
+            area.setEditable(false);
+            area.setLineWrap(true);
+            area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+            area.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+            dlg.add(new JScrollPane(area), BorderLayout.CENTER);
+            JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
+            JButton copy = primaryButton("复制全部");
+            copy.addActionListener(e -> {
+                java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                        .setContents(new java.awt.datatransfer.StringSelection(res.data), null);
+                app.toast("已复制记录码到剪贴板");
+            });
+            JButton close = new JButton("关闭");
+            close.addActionListener(e -> dlg.dispose());
+            bot.add(copy);
+            bot.add(close);
+            dlg.add(bot, BorderLayout.SOUTH);
+            dlg.setVisible(true);
+        } else if (pick == 1) {
+            JTextArea area = new JTextArea(6, 42);
+            area.setLineWrap(true);
+            area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+            int ok = JOptionPane.showConfirmDialog(this, new JScrollPane(area),
+                    "粘贴 PQ1:... 记录码以同步进度", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+            if (ok == JOptionPane.OK_OPTION) {
+                var sr = app.service().importProgressCode(currentBankId, area.getText());
+                if (sr.success && sr.data != null) {
+                    app.toast("同步完成：更新 " + sr.data.updatedCount() + " 题，错题 " + sr.data.wrongSyncedCount() + " 题"
+                            + (sr.data.unmatchedCount() > 0 ? "，未匹配 " + sr.data.unmatchedCount() : ""));
+                    showBank(currentBankId, currentBankName);
+                } else {
+                    app.toastError("同步失败：" + sr.message);
+                }
+            }
+        }
     }
 
     private void exportWrong() {
@@ -786,7 +1114,9 @@ public class HomePanel extends JPanel {
         File f = fc.getSelectedFile();
         if (!f.getName().toLowerCase().endsWith(".docx")) f = new File(f.getParentFile(), f.getName() + ".docx");
         try (FileOutputStream out = new FileOutputStream(f)) {
-            var r = app.service().exportWrongQuestions(currentBankId, new ArrayList<>(wrongFilter), out);
+            List<Long> ids = new ArrayList<>();
+            for (WrongQuestionView v : actionScope()) ids.add(v.question().id);
+            var r = app.service().exportWrongQuestionsByIds(currentBankId, ids, out);
             if (r.success) app.toast("已导出 " + r.data + " 道错题至 " + f.getName());
             else app.toastError("导出失败：" + r.message);
         } catch (Exception e) {
@@ -822,6 +1152,7 @@ public class HomePanel extends JPanel {
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         left.setOpaque(false);
         JButton back = new JButton("← 返回");
+        back.setFocusable(false);
         back.addActionListener(e -> onBack.run());
         title.setFont(Theme.font(Font.BOLD, 17));
         title.setForeground(Theme.TEXT);

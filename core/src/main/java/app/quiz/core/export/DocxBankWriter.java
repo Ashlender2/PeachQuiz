@@ -43,6 +43,9 @@ public class DocxBankWriter {
                     lines(body, o.getKey() + ". ", o.getValue());
                 }
                 paragraph(body, "答案：" + q.answer());
+                if (q.lastWrongAnswer() != null && !q.lastWrongAnswer().trim().isEmpty()) {
+                    paragraph(body, "错选：" + q.lastWrongAnswer().trim());
+                }
                 lines(body, "解析：", q.explanation());
             }
         }

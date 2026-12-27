@@ -17,29 +17,37 @@ import com.google.android.material.snackbar.Snackbar;
 
 import app.quiz.core.model.AnswerMode;
 import app.quiz.core.model.QuestionStatus;
-import app.quiz.core.service.Dto.QuestionBrief;
 import app.quiz.core.service.Dto.QuestionDetail;
+import app.quiz.core.util.AnswerUtil;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 
 /**
- * Answering screen.
- * - UNDONE: shows stem & options only. PRACTICE waits for confirm; QUICK grades immediately on single-choice tap.
- * - DONE: shows right/wrong, user & correct answer, full explanation, and an inline "重刷本题" button.
+ * Answering screen supporting:
+ * - Mainline practice / quick / memorize modes
+ * - Isolated wrong-question re-drill & review (NEVER mutates mainline DB status or history)
  */
 public class QuizActivity extends AppCompatActivity {
     public static final String EXTRA_BANK_ID = "bank_id";
     public static final String EXTRA_CHAPTER_ID = "chapter_id";
     public static final String EXTRA_CHAPTER_TITLE = "chapter_title";
     public static final String EXTRA_QUESTION_ID = "question_id";
+    public static final String EXTRA_QUESTION_IDS = "question_ids";
+    public static final String EXTRA_ISOLATED = "isolated";
+    public static final String EXTRA_REVIEW_MODE = "review_mode";
 
     private long bankId, chapterId;
+    private boolean isolated;
+    private boolean reviewMode;
     private AnswerMode mode;
+    private boolean memorizeMode;
 
-    private final List<QuestionBrief> order = new ArrayList<>();
+    private final List<Long> questionIds = new ArrayList<>();
+    private final Map<Long, String> isolatedAnswers = new HashMap<>(); // local only, never saved to mainline
     private int index = 0;
     private QuestionDetail current;
     private final TreeSet<String> selected = new TreeSet<>();
@@ -59,8 +67,12 @@ public class QuizActivity extends AppCompatActivity {
         bankId = getIntent().getLongExtra(EXTRA_BANK_ID, -1);
         chapterId = getIntent().getLongExtra(EXTRA_CHAPTER_ID, -1);
         long startQid = getIntent().getLongExtra(EXTRA_QUESTION_ID, -1);
+        long[] extraIds = getIntent().getLongArrayExtra(EXTRA_QUESTION_IDS);
+        isolated = getIntent().getBooleanExtra(EXTRA_ISOLATED, false);
+        reviewMode = getIntent().getBooleanExtra(EXTRA_REVIEW_MODE, false);
         String title = getIntent().getStringExtra(EXTRA_CHAPTER_TITLE);
         mode = QuizStore.get(this).defaultMode();
+        memorizeMode = reviewMode;
 
         MaterialToolbar tb = findViewById(R.id.toolbar);
         tb.setTitle(title == null ? "刷题" : title);
@@ -85,12 +97,21 @@ public class QuizActivity extends AppCompatActivity {
 
         updateModeButton();
         btnMode.setOnClickListener(v -> {
-            mode = mode == AnswerMode.PRACTICE ? AnswerMode.QUICK : AnswerMode.PRACTICE;
-            QuizStore.get(this).setDefaultMode(mode);
+            if (memorizeMode) {
+                memorizeMode = false;
+                mode = AnswerMode.PRACTICE;
+                if (!isolated) QuizStore.get(this).setDefaultMode(mode);
+            } else if (mode == AnswerMode.PRACTICE) {
+                mode = AnswerMode.QUICK;
+                if (!isolated) QuizStore.get(this).setDefaultMode(mode);
+            } else {
+                memorizeMode = true;
+            }
             updateModeButton();
-            updateSubmitVisibility();
-            Snackbar.make(scroll, mode == AnswerMode.QUICK ? "已切到快刷模式（选完即批改）" : "已切到练习模式（确认后批改）",
-                    Snackbar.LENGTH_SHORT).show();
+            loadQuestion(index);
+            QuizStore.snack(scroll,
+                    memorizeMode ? "已切到背题模式"
+                            : (mode == AnswerMode.QUICK ? "已切到快刷模式" : "已切到练习模式"));
         });
 
         btnSubmit.setOnClickListener(v -> submitSelected());
@@ -98,39 +119,56 @@ public class QuizActivity extends AppCompatActivity {
             if (index > 0) loadQuestion(index - 1);
         });
         btnNext.setOnClickListener(v -> {
-            if (index + 1 < order.size()) loadQuestion(index + 1);
+            if (index + 1 < questionIds.size()) loadQuestion(index + 1);
         });
         btnRedo.setOnClickListener(v -> redoCurrent());
 
-        QuizStore.get(this).run(
-                () -> QuizStore.get(this).service().listChapterQuestions(bankId, chapterId),
-                res -> {
-                    if (!res.success || res.data == null || res.data.isEmpty()) {
-                        finish();
-                        return;
-                    }
-                    order.clear();
-                    order.addAll(res.data);
-                    index = 0;
-                    for (int i = 0; i < order.size(); i++) {
-                        if (order.get(i).id() == startQid) {
-                            index = i;
-                            break;
+        if (extraIds != null && extraIds.length > 0) {
+            for (long id : extraIds) questionIds.add(id);
+            index = 0;
+            for (int i = 0; i < questionIds.size(); i++) {
+                if (questionIds.get(i) == startQid) {
+                    index = i;
+                    break;
+                }
+            }
+            loadQuestion(index);
+        } else {
+            QuizStore.get(this).run(
+                    () -> QuizStore.get(this).service().listChapterQuestions(bankId, chapterId),
+                    res -> {
+                        if (!res.success || res.data == null || res.data.isEmpty()) {
+                            finish();
+                            return;
                         }
-                    }
-                    loadQuestion(index);
-                });
+                        questionIds.clear();
+                        index = 0;
+                        for (int i = 0; i < res.data.size(); i++) {
+                            long id = res.data.get(i).id();
+                            questionIds.add(id);
+                            if (id == startQid) index = i;
+                        }
+                        loadQuestion(index);
+                    });
+        }
     }
 
     private void updateModeButton() {
-        btnMode.setText(mode == AnswerMode.QUICK ? "快刷模式" : "练习模式");
+        if (memorizeMode) {
+            btnMode.setText("背题模式");
+        } else {
+            btnMode.setText(mode == AnswerMode.QUICK ? "快刷模式" : "练习模式");
+        }
     }
 
     private void loadQuestion(int idx) {
         index = idx;
-        long qid = order.get(idx).id();
+        long qid = questionIds.get(idx);
+        boolean needAnswer = memorizeMode || isolated;
         QuizStore.get(this).run(
-                () -> QuizStore.get(this).service().getQuestionDetail(bankId, qid),
+                () -> needAnswer
+                        ? QuizStore.get(this).service().getQuestionForMemorize(bankId, qid)
+                        : QuizStore.get(this).service().getQuestionDetail(bankId, qid),
                 res -> {
                     if (!res.success || res.data == null) return;
                     current = res.data;
@@ -140,43 +178,68 @@ public class QuizActivity extends AppCompatActivity {
                 });
     }
 
+    private boolean isShowingAnswer() {
+        if (current == null) return false;
+        if (memorizeMode) return true;
+        if (isolated) return isolatedAnswers.containsKey(current.question().id());
+        return current.status() == QuestionStatus.DONE;
+    }
+
     private void render() {
         var q = current.question();
-        boolean done = current.status() == QuestionStatus.DONE;
+        boolean showAns = isShowingAnswer();
+        boolean mainDone = current.status() == QuestionStatus.DONE;
         tvType.setText(q.multiple() ? "多选" : "单选");
-        tvStatus.setText(done ? "已完成" : "未完成");
-        tvPos.setText((index + 1) + " / " + order.size());
-        pb.setProgress(order.isEmpty() ? 0 : Math.round((index + 1) * 100f / order.size()));
+        if (isolated) {
+            tvStatus.setText("独立错题练习");
+        } else if (memorizeMode) {
+            tvStatus.setText(mainDone ? "已完成 · 背题浏览" : "未完成 · 背题浏览");
+        } else {
+            tvStatus.setText(mainDone ? "已完成" : "未完成");
+        }
+        tvPos.setText((index + 1) + " / " + questionIds.size());
+        pb.setProgress(questionIds.isEmpty() ? 0 : Math.round((index + 1) * 100f / questionIds.size()));
         tvStem.setText(q.orderNo() + ". " + q.stem());
 
         btnPrev.setEnabled(index > 0);
-        btnNext.setEnabled(index + 1 < order.size());
-        btnRedo.setVisibility(done ? View.VISIBLE : View.INVISIBLE);
+        btnNext.setEnabled(index + 1 < questionIds.size());
+        boolean canRedo = isolated ? isolatedAnswers.containsKey(q.id()) : (!memorizeMode && mainDone);
+        btnRedo.setVisibility(canRedo ? View.VISIBLE : View.INVISIBLE);
 
-        renderOptions();
-        updateSubmitVisibility();
+        renderOptions(showAns);
+        updateSubmitVisibility(showAns);
 
-        if (done) {
-            boolean ok = Boolean.TRUE.equals(current.isCorrect());
+        if (showAns) {
             cardResult.setVisibility(View.VISIBLE);
-            cardResult.setCardBackgroundColor(getColor(ok ? R.color.correct_bg : R.color.wrong_bg));
-            cardResult.setStrokeColor(getColor(ok ? R.color.correct_stroke : R.color.wrong_stroke));
-            tvResultTitle.setText(ok ? "回答正确" : "回答错误");
-            tvResultTitle.setTextColor(getColor(ok ? R.color.correct : R.color.wrong));
-            tvResultAnswers.setText("你的答案：" + current.userAnswer() + "    正确答案：" + current.correctAnswer());
+            String userAns = isolated ? isolatedAnswers.get(q.id()) : current.userAnswer();
+            if (memorizeMode && (!isolated || userAns == null)) {
+                cardResult.setCardBackgroundColor(getColor(R.color.primary_container));
+                cardResult.setStrokeColor(getColor(R.color.primary));
+                tvResultTitle.setText("背题模式 · 参考答案");
+                tvResultTitle.setTextColor(getColor(R.color.primary));
+                tvResultAnswers.setText("正确答案：" + current.correctAnswer()
+                        + (userAns != null ? "    上次作答：" + userAns : ""));
+            } else {
+                boolean ok = AnswerUtil.normalize(userAns).equals(current.correctAnswer());
+                cardResult.setCardBackgroundColor(getColor(ok ? R.color.correct_bg : R.color.wrong_bg));
+                cardResult.setStrokeColor(getColor(ok ? R.color.correct_stroke : R.color.wrong_stroke));
+                tvResultTitle.setText(ok ? "回答正确" : "回答错误");
+                tvResultTitle.setTextColor(getColor(ok ? R.color.correct : R.color.wrong));
+                tvResultAnswers.setText("你的答案：" + userAns + "    正确答案：" + current.correctAnswer());
+            }
             tvExp.setText(current.explanation());
         } else {
             cardResult.setVisibility(View.GONE);
         }
     }
 
-    private void renderOptions() {
+    private void renderOptions(boolean showAns) {
         llOptions.removeAllViews();
         LayoutInflater inf = LayoutInflater.from(this);
         var q = current.question();
-        boolean done = current.status() == QuestionStatus.DONE;
-        String correctAns = done && current.correctAnswer() != null ? current.correctAnswer() : "";
-        String userAns = done && current.userAnswer() != null ? current.userAnswer() : "";
+        String correctAns = showAns && current.correctAnswer() != null ? current.correctAnswer() : "";
+        String userAns = showAns ? (isolated ? isolatedAnswers.get(q.id()) : current.userAnswer()) : null;
+        if (userAns == null) userAns = "";
 
         for (Map.Entry<String, String> e : q.options().entrySet()) {
             String key = e.getKey();
@@ -187,14 +250,14 @@ public class QuizActivity extends AppCompatActivity {
             tvKey.setText(key);
             tvText.setText(e.getValue());
 
-            if (done) {
+            if (showAns) {
                 boolean isCorrectOpt = correctAns.contains(key);
                 boolean isUserOpt = userAns.contains(key);
                 if (isCorrectOpt) {
                     card.setCardBackgroundColor(getColor(R.color.correct_bg));
                     card.setStrokeColor(getColor(R.color.correct));
                     tvKey.setTextColor(getColor(R.color.correct));
-                } else if (isUserOpt) {
+                } else if (!memorizeMode && isUserOpt) {
                     card.setCardBackgroundColor(getColor(R.color.wrong_bg));
                     card.setStrokeColor(getColor(R.color.wrong));
                     tvKey.setTextColor(getColor(R.color.wrong));
@@ -216,32 +279,33 @@ public class QuizActivity extends AppCompatActivity {
     }
 
     private void onOptionTap(String key) {
-        if (current == null || current.status() == QuestionStatus.DONE) return;
+        if (current == null || isShowingAnswer()) return;
         boolean multi = current.question().multiple();
         if (multi) {
             if (selected.contains(key)) selected.remove(key);
             else selected.add(key);
-            renderOptions();
-            updateSubmitVisibility();
+            renderOptions(false);
+            updateSubmitVisibility(false);
         } else {
             selected.clear();
             selected.add(key);
             if (mode == AnswerMode.QUICK) {
                 submitSelected();
             } else {
-                renderOptions();
-                updateSubmitVisibility();
-                // save draft choice without grading
-                long qid = current.question().id();
-                QuizStore.get(this).run(
-                        () -> QuizStore.get(this).service().submitAnswer(bankId, qid, key, AnswerMode.PRACTICE, false),
-                        null);
+                renderOptions(false);
+                updateSubmitVisibility(false);
+                if (!isolated) {
+                    long qid = current.question().id();
+                    QuizStore.get(this).run(
+                            () -> QuizStore.get(this).service().submitAnswer(bankId, qid, key, AnswerMode.PRACTICE, false),
+                            null);
+                }
             }
         }
     }
 
-    private void updateSubmitVisibility() {
-        if (current == null || current.status() == QuestionStatus.DONE) {
+    private void updateSubmitVisibility(boolean showAns) {
+        if (current == null || showAns) {
             btnSubmit.setVisibility(View.GONE);
             return;
         }
@@ -257,6 +321,11 @@ public class QuizActivity extends AppCompatActivity {
         for (String k : selected) sb.append(k);
         String answer = sb.toString();
         long qid = current.question().id();
+        if (isolated) {
+            isolatedAnswers.put(qid, AnswerUtil.normalize(answer));
+            render();
+            return;
+        }
         QuizStore.get(this).run(() -> {
             var s = QuizStore.get(this).service();
             var sr = s.submitAnswer(bankId, qid, answer, mode, true);
@@ -272,15 +341,16 @@ public class QuizActivity extends AppCompatActivity {
     private void redoCurrent() {
         if (current == null) return;
         long qid = current.question().id();
-        QuizStore.get(this).run(() -> {
-            var s = QuizStore.get(this).service();
-            // Reset just this question using repo via service? Reset is per-wrong/chapter in QuizService;
-            // we can call resetChapterQuestions only when chapter has 1 question, or add resetSingle.
-            return s.resetSingleQuestion(bankId, qid);
-        }, res -> {
-            if (res.success) {
-                loadQuestion(index);
-            }
-        });
+        if (isolated) {
+            isolatedAnswers.remove(qid);
+            selected.clear();
+            render();
+            return;
+        }
+        QuizStore.get(this).run(
+                () -> QuizStore.get(this).service().resetSingleQuestion(bankId, qid),
+                res -> {
+                    if (res.success) loadQuestion(index);
+                });
     }
 }

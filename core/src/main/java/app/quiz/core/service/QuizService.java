@@ -288,28 +288,79 @@ public class QuizService {
                 return Result.fail(ids.code, ids.message);
             }
             List<WrongQuestionView> views = wrongViews(bankId, ids.data, false);
+            return writeExport(views, out);
+        });
+    }
+
+    /** Same as {@link #exportWrongQuestions} but limited to the given question ids (unresolved wrong only). */
+    public Result<Integer> exportWrongQuestionsByIds(long bankId, Collection<Long> questionIds, OutputStream out) {
+        return guard(() -> {
+            if (out == null) {
+                return Result.fail("INVALID_ARGUMENT", "输出流为空");
+            }
+            Result<Set<Long>> chk = checkChapters(bankId, null, true);
+            if (!chk.success) {
+                return Result.fail(chk.code, chk.message);
+            }
+            return writeExport(wrongViewsByIds(bankId, questionIds), out);
+        });
+    }
+
+    private Result<Integer> writeExport(List<WrongQuestionView> views, OutputStream out) {
+        if (views.isEmpty()) {
+            return Result.fail("NO_WRONG_QUESTIONS", "选中范围内没有错题");
+        }
+        Map<Long, List<ParsedBank.Question>> byChapter = new LinkedHashMap<>();
+        Map<Long, String> titles = new HashMap<>();
+        for (WrongQuestionView v : views) {
+            Question q = v.question();
+            byChapter.computeIfAbsent(q.chapterId, k -> new ArrayList<>())
+                    .add(new ParsedBank.Question(q.orderNo, q.stem, q.options, q.answer, q.explanation,
+                            v.record().lastUserAnswer));
+            titles.put(q.chapterId, v.chapterTitle());
+        }
+        List<ParsedBank.Chapter> chapters = new ArrayList<>();
+        int order = 1;
+        for (Map.Entry<Long, List<ParsedBank.Question>> e : byChapter.entrySet()) {
+            chapters.add(new ParsedBank.Chapter(titles.get(e.getKey()), order++, e.getValue()));
+        }
+        try {
+            writer.write(chapters, out);
+        } catch (IOException e) {
+            return Result.fail("IO_ERROR", "写入失败: " + e.getMessage());
+        }
+        return Result.ok(views.size());
+    }
+
+    private List<WrongQuestionView> wrongViewsByIds(long bankId, Collection<Long> questionIds) {
+        Set<Long> wanted = questionIds == null ? Set.of() : new LinkedHashSet<>(questionIds);
+        List<WrongQuestionView> out = new ArrayList<>();
+        for (WrongQuestionView v : wrongViews(bankId, new LinkedHashSet<>(), false)) {
+            if (wanted.contains(v.question().id)) {
+                out.add(v);
+            }
+        }
+        return out;
+    }
+
+    /** Marks the given unresolved wrong questions as resolved (cleared from the wrong book). */
+    public Result<Integer> clearWrongQuestionsByIds(long bankId, Collection<Long> questionIds) {
+        return guard(() -> {
+            if (repo.findBank(bankId).isEmpty()) {
+                return notFound("题库", bankId);
+            }
+            List<WrongQuestionView> views = wrongViewsByIds(bankId, questionIds);
             if (views.isEmpty()) {
-                return Result.fail("NO_WRONG_QUESTIONS", "选中范围内没有错题");
+                return Result.ok(0);
             }
-            Map<Long, List<ParsedBank.Question>> byChapter = new LinkedHashMap<>();
-            Map<Long, String> titles = new HashMap<>();
-            for (WrongQuestionView v : views) {
-                Question q = v.question();
-                byChapter.computeIfAbsent(q.chapterId, k -> new ArrayList<>())
-                        .add(new ParsedBank.Question(q.orderNo, q.stem, q.options, q.answer, q.explanation));
-                titles.put(q.chapterId, v.chapterTitle());
-            }
-            List<ParsedBank.Chapter> chapters = new ArrayList<>();
-            int order = 1;
-            for (Map.Entry<Long, List<ParsedBank.Question>> e : byChapter.entrySet()) {
-                chapters.add(new ParsedBank.Chapter(titles.get(e.getKey()), order++, e.getValue()));
-            }
-            try {
-                writer.write(chapters, out);
-            } catch (IOException e) {
-                return Result.fail("IO_ERROR", "写入失败: " + e.getMessage());
-            }
-            return Result.ok(views.size());
+            return Result.ok(repo.inTransaction(() -> {
+                for (WrongQuestionView v : views) {
+                    WrongQuestion w = v.record();
+                    w.resolved = true;
+                    repo.saveWrong(w);
+                }
+                return views.size();
+            }));
         });
     }
 
@@ -376,6 +427,156 @@ public class QuizService {
                 wrong += repo.countWrong(b.id, null, false);
             }
             return Result.ok(new Dto.Stats(total, done, correct, wrong));
+        });
+    }
+
+    /**
+     * Memorize mode: returns the question along with its correct answer and explanation WITHOUT
+     * changing the question's UNDONE/DONE status, history, or wrong book.
+     */
+    public Result<Dto.QuestionDetail> getQuestionForMemorize(long bankId, long questionId) {
+        return guard(() -> {
+            Optional<Question> found = repo.findQuestion(questionId);
+            if (found.isEmpty() || found.get().bankId != bankId) {
+                return notFound("题目", questionId);
+            }
+            Question q = found.get();
+            String title = "";
+            for (Chapter c : repo.listChapters(bankId)) {
+                if (c.id == q.chapterId) {
+                    title = c.title;
+                }
+            }
+            return Result.ok(new Dto.QuestionDetail(view(q, title), q.status, q.lastUserAnswer,
+                    q.status == QuestionStatus.DONE ? q.isCorrect : null, q.answer, q.explanation));
+        });
+    }
+
+    // ------------------------------------------------------------------ progress record code sync
+
+    /** Exports progress (done/undone states, answers, wrong book) as a SHA-256 verified record code. */
+    public Result<String> exportProgressCode(long bankId) {
+        return guard(() -> {
+            if (repo.findBank(bankId).isEmpty()) {
+                return notFound("题库", bankId);
+            }
+            Map<Long, String> chapterTitles = new HashMap<>();
+            for (Chapter c : repo.listChapters(bankId)) {
+                chapterTitles.put(c.id, c.title);
+            }
+            Map<Long, WrongQuestion> wrongByQ = new HashMap<>();
+            for (WrongQuestion w : repo.listWrong(bankId, null, true)) {
+                wrongByQ.put(w.questionId, w);
+            }
+            List<String> allHashes = new ArrayList<>();
+            List<app.quiz.core.sync.ProgressSyncCodec.Entry> entries = new ArrayList<>();
+            for (Question q : repo.listQuestions(bankId, null)) {
+                String chTitle = chapterTitles.getOrDefault(q.chapterId, "");
+                String qh = app.quiz.core.sync.ProgressSyncCodec.questionHash(chTitle, q.orderNo, q.stem);
+                allHashes.add(qh);
+                WrongQuestion w = wrongByQ.get(q.id);
+                if (q.status == QuestionStatus.DONE || q.lastUserAnswer != null || w != null) {
+                    entries.add(new app.quiz.core.sync.ProgressSyncCodec.Entry(
+                            qh,
+                            q.status == QuestionStatus.DONE,
+                            q.lastUserAnswer,
+                            q.isCorrect,
+                            q.answeredAt == null ? 0L : q.answeredAt,
+                            w == null ? 0 : w.wrongCount,
+                            w == null ? 0L : w.lastWrongAt,
+                            w == null ? null : w.lastUserAnswer,
+                            w != null && w.resolved));
+                }
+            }
+            String bHash = app.quiz.core.sync.ProgressSyncCodec.bankHash(allHashes);
+            return Result.ok(app.quiz.core.sync.ProgressSyncCodec.encode(bHash, entries));
+        });
+    }
+
+    /** Imports and verifies a SHA-256 progress record code into the given bank. */
+    public Result<Dto.SyncResult> importProgressCode(long bankId, String code) {
+        return guard(() -> {
+            if (repo.findBank(bankId).isEmpty()) {
+                return notFound("题库", bankId);
+            }
+            app.quiz.core.sync.ProgressSyncCodec.Decoded decoded;
+            try {
+                decoded = app.quiz.core.sync.ProgressSyncCodec.decode(code);
+            } catch (IllegalArgumentException e) {
+                return Result.fail("INVALID_CODE", e.getMessage());
+            }
+            Map<Long, String> chapterTitles = new HashMap<>();
+            for (Chapter c : repo.listChapters(bankId)) {
+                chapterTitles.put(c.id, c.title);
+            }
+            Map<String, Question> byHash = new HashMap<>();
+            List<String> allHashes = new ArrayList<>();
+            for (Question q : repo.listQuestions(bankId, null)) {
+                String chTitle = chapterTitles.getOrDefault(q.chapterId, "");
+                String qh = app.quiz.core.sync.ProgressSyncCodec.questionHash(chTitle, q.orderNo, q.stem);
+                byHash.put(qh, q);
+                allHashes.add(qh);
+            }
+            boolean bankMatched = app.quiz.core.sync.ProgressSyncCodec.bankHash(allHashes)
+                    .equals(decoded.bankHash());
+            int[] counts = new int[3]; // matched, updated, wrongSynced
+            repo.inTransaction(() -> {
+                for (app.quiz.core.sync.ProgressSyncCodec.Entry e : decoded.entries()) {
+                    Question q = byHash.get(e.qHash());
+                    if (q == null) {
+                        continue;
+                    }
+                    counts[0]++;
+                    q.status = e.done() ? QuestionStatus.DONE : QuestionStatus.UNDONE;
+                    q.lastUserAnswer = e.lastUserAnswer();
+                    q.isCorrect = e.isCorrect();
+                    q.answeredAt = e.answeredAt() == 0L ? null : e.answeredAt();
+                    repo.updateQuestionAnswerState(q);
+                    counts[1]++;
+
+                    if (e.wrongCount() > 0) {
+                        WrongQuestion w = repo.findWrongByQuestion(q.id).orElseGet(WrongQuestion::new);
+                        w.bankId = bankId;
+                        w.chapterId = q.chapterId;
+                        w.questionId = q.id;
+                        w.wrongCount = Math.max(w.wrongCount, e.wrongCount());
+                        w.lastWrongAt = Math.max(w.lastWrongAt, e.lastWrongAt());
+                        w.lastUserAnswer = e.wrongLastUserAnswer() != null
+                                ? e.wrongLastUserAnswer() : e.lastUserAnswer();
+                        w.resolved = e.resolved();
+                        repo.saveWrong(w);
+                        counts[2]++;
+                    }
+                }
+                return null;
+            });
+            int unmatched = decoded.entries().size() - counts[0];
+            return Result.ok(new Dto.SyncResult(decoded.entries().size(), counts[0], counts[1],
+                    counts[2], unmatched, bankMatched));
+        });
+    }
+
+    /**
+     * Marks unresolved wrong records in the given chapters (empty = all) as resolved, clearing them
+     * from the active wrong book without deleting answer history or changing question status.
+     */
+    public Result<Integer> clearWrongQuestions(long bankId, Collection<Long> chapterIds) {
+        return guard(() -> {
+            Result<Set<Long>> ids = checkChapters(bankId, chapterIds, true);
+            if (!ids.success) {
+                return Result.fail(ids.code, ids.message);
+            }
+            List<WrongQuestion> list = repo.listWrong(bankId, ids.data, false);
+            if (list.isEmpty()) {
+                return Result.ok(0);
+            }
+            return Result.ok(repo.inTransaction(() -> {
+                for (WrongQuestion w : list) {
+                    w.resolved = true;
+                    repo.saveWrong(w);
+                }
+                return list.size();
+            }));
         });
     }
 

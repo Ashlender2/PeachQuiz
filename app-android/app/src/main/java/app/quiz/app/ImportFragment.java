@@ -198,8 +198,7 @@ public class ImportFragment extends Fragment {
                             requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
                     if (cm != null) {
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("import_debug", lastDebugText));
-                        com.google.android.material.snackbar.Snackbar
-                                .make(requireView(), "已复制 Debug 信息", com.google.android.material.snackbar.Snackbar.LENGTH_SHORT).show();
+                        QuizStore.snack(requireView(), "已复制 Debug 信息");
                     }
                 })
                 .setPositiveButton("关闭", null)

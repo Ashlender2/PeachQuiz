@@ -55,6 +55,11 @@ public final class Dto {
     public record Stats(int total, int done, int correct, int wrong) {
     }
 
+    /** Result of importing a SHA-256 verified progress record code. */
+    public record SyncResult(int totalInCode, int matchedCount, int updatedCount, int wrongSyncedCount,
+                             int unmatchedCount, boolean bankHashMatched) {
+    }
+
     public record WrongQuestionView(WrongQuestion record, Question question, String chapterTitle) {
     }
 }

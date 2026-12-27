@@ -33,6 +33,7 @@ public class ProfilePanel extends JPanel {
     private final JLabel statWrong = new JLabel("0");
     private final JRadioButton rbPractice = new JRadioButton("练习模式（确认批改）");
     private final JRadioButton rbQuick = new JRadioButton("快刷模式（选完即批）");
+    private final JRadioButton rbMemorize = new JRadioButton("背题模式（直看答案，不标记完成）");
     private final JPanel bankList = new JPanel();
     private final JPanel keyList = new JPanel();
 
@@ -42,15 +43,19 @@ public class ProfilePanel extends JPanel {
         setBackground(Theme.BG);
         add(HomePanel.pageHeader("个人中心", "学习数据保存在本机 %USERPROFILE%\\.quiz-app\\quiz.db"), BorderLayout.NORTH);
 
-        JPanel body = new JPanel();
+        ScrollablePanel body = new ScrollablePanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         body.setBackground(Theme.BG);
         body.setBorder(BorderFactory.createEmptyBorder(22, 24, 24, 24));
 
         // Stats row
-        JPanel stats = new JPanel(new GridLayout(1, 3, 14, 0));
+        JPanel stats = new JPanel(new GridLayout(1, 3, 14, 0)) {
+            @Override
+            public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+            }
+        };
         stats.setOpaque(false);
-        stats.setMaximumSize(new Dimension(760, 100));
         stats.setAlignmentX(LEFT_ALIGNMENT);
         stats.add(statCard("已刷题", statDone, Theme.PRIMARY));
         stats.add(statCard("正确率", statAcc, Theme.CORRECT));
@@ -58,26 +63,28 @@ public class ProfilePanel extends JPanel {
 
         // Mode card
         JPanel modeCard = Theme.card();
-        modeCard.setLayout(new FlowLayout(FlowLayout.LEFT, 16, 4));
-        modeCard.setMaximumSize(new Dimension(760, 68));
+        modeCard.setLayout(new WrapLayout(FlowLayout.LEFT, 16, 6));
         modeCard.setAlignmentX(LEFT_ALIGNMENT);
         JLabel ml = new JLabel("默认刷题模式：");
         ml.setFont(Theme.font(Font.BOLD, 14));
         ButtonGroup bg = new ButtonGroup();
         bg.add(rbPractice);
         bg.add(rbQuick);
+        bg.add(rbMemorize);
         rbPractice.setOpaque(false);
         rbQuick.setOpaque(false);
-        rbPractice.addActionListener(e -> app.setDefaultMode(AnswerMode.PRACTICE));
-        rbQuick.addActionListener(e -> app.setDefaultMode(AnswerMode.QUICK));
+        rbMemorize.setOpaque(false);
+        rbPractice.addActionListener(e -> app.setDefaultStudyMode(QuizPcApp.StudyMode.PRACTICE));
+        rbQuick.addActionListener(e -> app.setDefaultStudyMode(QuizPcApp.StudyMode.QUICK));
+        rbMemorize.addActionListener(e -> app.setDefaultStudyMode(QuizPcApp.StudyMode.MEMORIZE));
         modeCard.add(ml);
         modeCard.add(rbPractice);
         modeCard.add(rbQuick);
+        modeCard.add(rbMemorize);
 
         // Manage banks
         JPanel manage = Theme.card();
         manage.setLayout(new BoxLayout(manage, BoxLayout.Y_AXIS));
-        manage.setMaximumSize(new Dimension(760, 420));
         manage.setAlignmentX(LEFT_ALIGNMENT);
         JLabel mt = new JLabel("题库管理");
         mt.setFont(Theme.font(Font.BOLD, 15));
@@ -92,7 +99,6 @@ public class ProfilePanel extends JPanel {
         // Keybindings card
         JPanel keysCard = Theme.card();
         keysCard.setLayout(new BoxLayout(keysCard, BoxLayout.Y_AXIS));
-        keysCard.setMaximumSize(new Dimension(760, 420));
         keysCard.setAlignmentX(LEFT_ALIGNMENT);
         JPanel kh = new JPanel(new BorderLayout());
         kh.setOpaque(false);
@@ -203,9 +209,10 @@ public class ProfilePanel extends JPanel {
         statAcc.setText(st.done() == 0 ? "—" : Math.round(st.correct() * 100f / st.done()) + "%");
         statWrong.setText(String.valueOf(st.wrong()));
 
-        AnswerMode m = app.defaultMode();
-        rbQuick.setSelected(m == AnswerMode.QUICK);
-        rbPractice.setSelected(m != AnswerMode.QUICK);
+        QuizPcApp.StudyMode sm = app.defaultStudyMode();
+        rbPractice.setSelected(sm == QuizPcApp.StudyMode.PRACTICE);
+        rbQuick.setSelected(sm == QuizPcApp.StudyMode.QUICK);
+        rbMemorize.setSelected(sm == QuizPcApp.StudyMode.MEMORIZE);
         refreshKeys();
 
         bankList.removeAll();

@@ -264,8 +264,10 @@ public abstract class AbstractQuizServiceTest {
         assertEquals(QuestionStatus.UNDONE, c0.get(0).status);
         assertEquals(QuestionStatus.DONE, c0.get(1).status);
         assertEquals(QuestionStatus.DONE, repo.listQuestions(bankId, List.of(ch(2))).get(0).status);
-        // wrong records and history are kept
-        assertEquals(3, repo.countWrong(bankId, null, false));
+        // clear wrong questions in selected chapter only
+        assertEquals(1, service.clearWrongQuestions(bankId, List.of(ch(0))).data);
+        assertEquals(2, repo.countWrong(bankId, null, false)); // ch(1) and ch(2) remain
+        assertEquals(3, repo.countWrong(bankId, null, true));  // record preserved as resolved
         assertEquals(1, repo.listAnswerRecords(c0.get(0).id).size());
         // reset question is served again first
         assertEquals(c0.get(0).id, service.getNextUndoneQuestion(bankId, null).data.question().id());
@@ -404,6 +406,89 @@ public abstract class AbstractQuizServiceTest {
         assertTrue(service.deleteBank(bankId).success);
         assertEquals(0, service.listBanks().data.size());
         assertEquals("NOT_FOUND", service.deleteBank(bankId).code);
+    }
+
+    @Test
+    void memorizeModeRevealsAnswerWithoutMarkingDone() {
+        var brief = service.listChapterQuestions(bankId, ch(0)).data;
+        long qid = brief.get(0).id();
+        var mem = service.getQuestionForMemorize(bankId, qid).data;
+        assertEquals(QuestionStatus.UNDONE, mem.status());
+        assertNotNull(mem.correctAnswer());
+        assertNotNull(mem.explanation());
+        // DB state remains UNDONE, no history, no wrong record
+        assertEquals(QuestionStatus.UNDONE, repo.findQuestion(qid).orElseThrow().status);
+        assertEquals(0, repo.listAnswerRecords(qid).size());
+        assertEquals(0, repo.countWrong(bankId, null, true));
+    }
+
+    @Test
+    void progressCodeRoundTripSyncAndTamperDetection() {
+        answerNext(ch(0), false); // 1-1 wrong
+        answerNext(ch(0), true);  // 1-2 right
+        answerNext(ch(1), false); // 2-1 wrong
+
+        Result<String> exported = service.exportProgressCode(bankId);
+        assertTrue(exported.success, exported.toString());
+        String code = exported.data;
+        assertTrue(code.startsWith("PQ1:"));
+
+        // Tamper should fail SHA-256 checksum
+        String tampered = code.substring(0, code.length() - 1) + (code.endsWith("a") ? "b" : "a");
+        Result<app.quiz.core.service.Dto.SyncResult> bad = service.importProgressCode(bankId, tampered);
+        assertFalse(bad.success);
+        assertEquals("INVALID_CODE", bad.code);
+
+        // Import into a brand-new bank instance (different row IDs!)
+        long bank2 = importSample("同步目标库");
+        Result<app.quiz.core.service.Dto.SyncResult> sync = service.importProgressCode(bank2, code);
+        assertTrue(sync.success, sync.toString());
+        assertTrue(sync.data.bankHashMatched());
+        assertEquals(3, sync.data.matchedCount());
+        assertEquals(3, sync.data.updatedCount());
+        assertEquals(2, sync.data.wrongSyncedCount());
+        assertEquals(0, sync.data.unmatchedCount());
+
+        var st = service.getStats(bank2).data;
+        assertEquals(3, st.done());
+        assertEquals(1, st.correct());
+        assertEquals(2, st.wrong());
+    }
+
+    @Test
+    void exportedWrongDocxContainsWrongChoiceLineAndReimportsCleanly() throws Exception {
+        answerNext(ch(0), false); // 1-1 wrong
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertTrue(service.exportWrongQuestions(bankId, List.of(ch(0)), out).success);
+        String xml = app.quiz.core.parser.DocxReader.readDocumentXml(new ByteArrayInputStream(out.toByteArray()));
+        assertTrue(xml.contains("错选："), "exported xml should contain 错选：");
+        Result<ImportResult> re = service.importBank("错题再导入", new ByteArrayInputStream(out.toByteArray()));
+        assertTrue(re.success, re.toString());
+        assertEquals(1, re.data.questionCount());
+        assertEquals(0, re.data.failedCount());
+    }
+
+    @Test
+    void wrongBookOperationsByQuestionIds() throws Exception {
+        answerNext(ch(0), false); // 1-1
+        answerNext(ch(0), false); // 1-2
+        answerNext(ch(1), false); // 2-1
+        var all = service.listWrongQuestions(bankId, null).data;
+        assertEquals(3, all.size());
+        long keepId = all.get(0).question().id;
+        long pickA = all.get(1).question().id;
+        long pickB = all.get(2).question().id;
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertEquals(2, service.exportWrongQuestionsByIds(bankId, List.of(pickA, pickB), out).data);
+        Result<ImportResult> re = service.importBank("选中导出", new ByteArrayInputStream(out.toByteArray()));
+        assertEquals(2, re.data.questionCount());
+
+        assertEquals(2, service.clearWrongQuestionsByIds(bankId, List.of(pickA, pickB)).data);
+        var left = service.listWrongQuestions(bankId, null).data;
+        assertEquals(1, left.size());
+        assertEquals(keepId, left.get(0).question().id);
+        assertEquals("NO_WRONG_QUESTIONS", service.exportWrongQuestionsByIds(bankId, List.of(pickA), new ByteArrayOutputStream()).code);
     }
 
     @Test

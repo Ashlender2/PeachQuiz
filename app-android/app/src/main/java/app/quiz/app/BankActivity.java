@@ -56,6 +56,82 @@ public class BankActivity extends AppCompatActivity {
             i.putExtra(EXTRA_BANK_NAME, bankName);
             startActivity(i);
         });
+        findViewById(R.id.btn_sync_code).setOnClickListener(v -> showSyncMenu());
+    }
+
+    private void showSyncMenu() {
+        String[] options = {"导出记录码（SHA256 校验）", "导入记录码同步进度"};
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("进度记录码同步")
+                .setItems(options, (d, which) -> {
+                    if (which == 0) exportCode();
+                    else showImportCodeDialog();
+                })
+                .show();
+    }
+
+    private void exportCode() {
+        QuizStore.get(this).run(
+                () -> QuizStore.get(this).service().exportProgressCode(bankId),
+                res -> {
+                    if (!res.success || res.data == null) {
+                        QuizStore.snack(root, "导出失败：" + res.message);
+                        return;
+                    }
+                    String code = res.data;
+                    android.widget.ScrollView sv = new android.widget.ScrollView(this);
+                    TextView tv = new TextView(this);
+                    tv.setText(code);
+                    tv.setTextIsSelectable(true);
+                    tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    tv.setTextSize(12f);
+                    int pad = (int) (16 * getResources().getDisplayMetrics().density);
+                    tv.setPadding(pad, pad, pad, pad);
+                    sv.addView(tv);
+                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                            .setTitle("导出记录码（含 SHA256 校验）")
+                            .setView(sv)
+                            .setNeutralButton("复制全部", (d, w) -> {
+                                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                        getSystemService(CLIPBOARD_SERVICE);
+                                if (cm != null) {
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("quiz_sync_code", code));
+                                    QuizStore.snack(root, "已复制记录码");
+                                }
+                            })
+                            .setPositiveButton("关闭", null)
+                            .show();
+                });
+    }
+
+    private void showImportCodeDialog() {
+        android.widget.EditText et = new android.widget.EditText(this);
+        et.setHint("粘贴 PQ1:... 记录码");
+        et.setMinLines(4);
+        et.setMaxLines(8);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("导入记录码同步进度")
+                .setView(et)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("校验并同步", (d, w) -> {
+                    String raw = et.getText() == null ? "" : et.getText().toString().trim();
+                    QuizStore.get(this).run(
+                            () -> QuizStore.get(this).service().importProgressCode(bankId, raw),
+                            res -> {
+                                if (res.success && res.data != null) {
+                                    var sr = res.data;
+                                    String msg = "同步完成：更新 " + sr.updatedCount() + " 题，错题 " + sr.wrongSyncedCount() + " 题"
+                                            + (sr.unmatchedCount() > 0 ? "，未匹配 " + sr.unmatchedCount() : "");
+                                    QuizStore.snack(root, msg);
+                                    load();
+                                } else {
+                                    QuizStore.snack(root, "同步失败：" + res.message);
+                                }
+                            });
+                })
+                .show();
     }
 
     @Override
@@ -80,7 +156,7 @@ public class BankActivity extends AppCompatActivity {
                 () -> QuizStore.get(this).service().getNextUndoneQuestion(bankId, null),
                 res -> {
                     if (!res.success || res.data == null || res.data.question() == null) {
-                        Snackbar.make(root, "本库题目已全部做完", Snackbar.LENGTH_SHORT).show();
+                        QuizStore.snack(root, "本库题目已全部做完");
                         return;
                     }
                     var q = res.data.question();

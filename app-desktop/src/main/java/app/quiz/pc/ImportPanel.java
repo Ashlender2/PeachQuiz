@@ -49,14 +49,13 @@ public class ImportPanel extends JPanel {
         setBackground(Theme.BG);
         add(HomePanel.pageHeader("导入题库", "纯离线解析 .docx Word 文件"), BorderLayout.NORTH);
 
-        JPanel body = new JPanel();
+        ScrollablePanel body = new ScrollablePanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         body.setBackground(Theme.BG);
         body.setBorder(BorderFactory.createEmptyBorder(22, 24, 24, 24));
 
         JPanel card = Theme.card();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setMaximumSize(new Dimension(680, 260));
         card.setAlignmentX(LEFT_ALIGNMENT);
 
         JLabel nl = new JLabel("题库名称");
@@ -67,7 +66,7 @@ public class ImportPanel extends JPanel {
         pickedLabel.setFont(Theme.font(Font.PLAIN, 13));
         pickedLabel.setForeground(Theme.TEXT_SUB);
 
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        JPanel btns = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 6));
         btns.setOpaque(false);
         btns.setAlignmentX(LEFT_ALIGNMENT);
         JButton btnPick = new JButton("选择 .docx 文件");
@@ -93,13 +92,13 @@ public class ImportPanel extends JPanel {
 
         // Result card
         resultCard.setLayout(new BoxLayout(resultCard, BoxLayout.Y_AXIS));
-        resultCard.setMaximumSize(new Dimension(680, 260));
         resultCard.setAlignmentX(LEFT_ALIGNMENT);
         resultCard.setVisible(false);
         resultTitle.setFont(Theme.font(Font.BOLD, 15));
         resultErrors.setEditable(false);
         resultErrors.setOpaque(false);
         resultErrors.setLineWrap(true);
+        resultErrors.setWrapStyleWord(true);
         resultErrors.setFont(Theme.font(Font.PLAIN, 12));
         resultErrors.setForeground(Theme.TEXT_SUB);
         btnOpen.setAlignmentX(LEFT_ALIGNMENT);
@@ -121,7 +120,10 @@ public class ImportPanel extends JPanel {
         body.add(card);
         body.add(Box.createVerticalStrut(16));
         body.add(resultCard);
-        add(body, BorderLayout.CENTER);
+        JScrollPane sp = new JScrollPane(body);
+        sp.setBorder(null);
+        sp.getVerticalScrollBar().setUnitIncrement(20);
+        add(sp, BorderLayout.CENTER);
     }
 
     private void pickFile() {

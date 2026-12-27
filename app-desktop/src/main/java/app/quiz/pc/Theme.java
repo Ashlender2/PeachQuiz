@@ -38,7 +38,13 @@ public final class Theme {
     }
 
     public static JPanel card() {
-        JPanel p = new JPanel();
+        JPanel p = new JPanel() {
+            @Override
+            public java.awt.Dimension getMaximumSize() {
+                java.awt.Dimension pref = getPreferredSize();
+                return new java.awt.Dimension(Integer.MAX_VALUE, pref.height);
+            }
+        };
         p.setBackground(SURFACE);
         p.setBorder(cardBorder());
         return p;

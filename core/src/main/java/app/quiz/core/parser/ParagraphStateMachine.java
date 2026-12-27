@@ -25,6 +25,7 @@ public class ParagraphStateMachine {
     private static final Pattern CHAPTER = Pattern.compile("^([一二三四五六七八九十百零〇两]+)\\s*、\\s*(.*)$");
     private static final Pattern QUESTION = Pattern.compile("^(\\d{1,6})\\s*[.．](?!\\d)\\s*(.*)$");
     private static final Pattern ANSWER = Pattern.compile("^(?:正确答案|参考答案|答案)\\s*[:：]\\s*(.*)$");
+    private static final Pattern WRONG_CHOICE = Pattern.compile("^(?:错选|上次错选|错误答案)\\s*[:：].*$");
     private static final Pattern EXPLANATION = Pattern.compile("^(?:答案解析|解析)\\s*[:：]\\s*(.*)$");
     private static final Pattern INLINE_EXPLANATION = Pattern.compile("^(.*?)\\s*(?:答案解析|解析)\\s*[:：]\\s*(.*)$");
     private static final Pattern OPTION_MARK = Pattern.compile("(?<![A-Za-z0-9])([A-Z])\\s*[.．、]");
@@ -120,6 +121,9 @@ public class ParagraphStateMachine {
                 r.state = State.ANSWER;
             }
             return;
+        }
+        if (WRONG_CHOICE.matcher(line).matches()) {
+            return; // skip exported "错选：" review metadata line without altering state
         }
         m = EXPLANATION.matcher(line);
         if (m.matches()) {

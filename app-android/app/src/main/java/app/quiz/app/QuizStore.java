@@ -78,4 +78,18 @@ public final class QuizStore {
     public void post(Runnable r) {
         main.post(r);
     }
+
+    /** Shows a short (1.5s) floating Snackbar lifted above the bottom action bar so it never blocks buttons. */
+    public static void snack(android.view.View anchor, String message) {
+        com.google.android.material.snackbar.Snackbar sb =
+                com.google.android.material.snackbar.Snackbar.make(anchor, message, 1500);
+        android.view.View v = sb.getView();
+        android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp instanceof android.view.ViewGroup.MarginLayoutParams mlp) {
+            int liftPx = (int) (72 * anchor.getResources().getDisplayMetrics().density);
+            mlp.bottomMargin += liftPx;
+            v.setLayoutParams(mlp);
+        }
+        sb.show();
+    }
 }
