@@ -157,3 +157,7 @@ ISCC.exe app-desktop/packaging/inno/QuizApp.iss
 - 重新生成示例题库：在 `core` 模块运行 `app.quiz.core.TestDocx` 的 `main` 方法（参数为输出路径）。
 - `QuizRepository` 实现默认按单线程使用（安卓端通过单线程 Executor 串行访问 SQLite）。
 - 本项目为个人学习/离线刷题工具，仓库中不包含任何私有题库文件或签名私钥。
+
+## 生成式AI声明
+
+本软件在开发过程中使用了生成式 AI 工具辅助部分代码与文档的编写，所有 AI 生成内容均经开发者人工审查与测试。本软件可能存在已知或未知的缺陷，使用者应自行评估适用性。
