@@ -1,13 +1,18 @@
 package app.quiz.app;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -17,6 +22,7 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 
 import app.quiz.core.parser.ParsedBank;
@@ -44,7 +50,7 @@ public class ImportFragment extends Fragment {
                 tvPicked.setText("已选择：" + fileName);
                 String current = etName.getText() == null ? "" : etName.getText().toString().trim();
                 if (current.isEmpty()) {
-                    String base = fileName.replaceFirst("(?i)\\.docx$", "");
+                    String base = fileName.replaceFirst("(?i)\\.(docx|pqbank)$", "");
                     etName.setText(base);
                 }
                 btnImport.setEnabled(true);
@@ -75,7 +81,7 @@ public class ImportFragment extends Fragment {
             if (pickedUri == null) return;
             String name = etName.getText() == null ? "" : etName.getText().toString().trim();
             if (name.isEmpty()) {
-                name = queryName(pickedUri).replaceFirst("(?i)\\.docx$", "");
+                name = queryName(pickedUri).replaceFirst("(?i)\\.(docx|pqbank)$", "");
             }
             importFromUri(name, pickedUri);
         });
@@ -97,7 +103,7 @@ public class ImportFragment extends Fragment {
         var cr = requireContext().getContentResolver();
         QuizStore.get(requireContext()).run(() -> {
             try (InputStream in = cr.openInputStream(uri)) {
-                return QuizStore.get(requireContext()).service().importBank(name, in);
+                return QuizStore.get(requireContext()).service().importBankAuto(name, in);
             }
         }, res -> {
             setBusy(false);
@@ -180,24 +186,24 @@ public class ImportFragment extends Fragment {
     }
 
     private void showDebugDialog() {
-        android.widget.ScrollView sv = new android.widget.ScrollView(requireContext());
+        ScrollView sv = new ScrollView(requireContext());
         TextView tv = new TextView(requireContext());
         tv.setText(lastDebugText);
         tv.setTextIsSelectable(true);
-        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setTypeface(Typeface.MONOSPACE);
         tv.setTextSize(12f);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         tv.setPadding(pad, pad, pad, pad);
         sv.addView(tv);
 
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+        new MaterialAlertDialogBuilder(requireContext())
                 .setTitle("导入错误详情 / Debug")
                 .setView(sv)
                 .setNeutralButton("复制全部", (d, w) -> {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                            requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    ClipboardManager cm = (ClipboardManager)
+                            requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
                     if (cm != null) {
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("import_debug", lastDebugText));
+                        cm.setPrimaryClip(ClipData.newPlainText("import_debug", lastDebugText));
                         QuizStore.snack(requireView(), "已复制 Debug 信息");
                     }
                 })

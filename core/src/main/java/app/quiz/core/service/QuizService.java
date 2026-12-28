@@ -16,14 +16,21 @@ import app.quiz.core.service.Dto.ChapterInfo;
 import app.quiz.core.service.Dto.ImportResult;
 import app.quiz.core.service.Dto.NextQuestion;
 import app.quiz.core.service.Dto.Progress;
+import app.quiz.core.service.Dto.QuestionBrief;
+import app.quiz.core.service.Dto.QuestionDetail;
 import app.quiz.core.service.Dto.QuestionView;
+import app.quiz.core.service.Dto.Stats;
 import app.quiz.core.service.Dto.SubmitResult;
+import app.quiz.core.service.Dto.SyncResult;
 import app.quiz.core.service.Dto.WrongQuestionView;
+import app.quiz.core.sync.BankPackageCodec;
+import app.quiz.core.sync.ProgressSyncCodec;
 import app.quiz.core.util.AnswerUtil;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PushbackInputStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -367,15 +374,15 @@ public class QuizService {
     // ------------------------------------------------------------------ browsing / management
 
     /** Chapter preview rows (number, stem, status) in question order. No answers. */
-    public Result<List<Dto.QuestionBrief>> listChapterQuestions(long bankId, long chapterId) {
+    public Result<List<QuestionBrief>> listChapterQuestions(long bankId, long chapterId) {
         return guard(() -> {
             Result<Void> scope = checkScope(bankId, chapterId);
             if (!scope.success) {
                 return Result.fail(scope.code, scope.message);
             }
-            List<Dto.QuestionBrief> list = new ArrayList<>();
+            List<QuestionBrief> list = new ArrayList<>();
             for (Question q : repo.listQuestions(bankId, List.of(chapterId))) {
-                list.add(new Dto.QuestionBrief(q.id, q.orderNo, q.stem, q.status,
+                list.add(new QuestionBrief(q.id, q.orderNo, q.stem, q.status,
                         q.status == QuestionStatus.DONE ? q.isCorrect : null));
             }
             return Result.ok(list);
@@ -385,30 +392,24 @@ public class QuizService {
     /**
      * A specific question. UNDONE: question only. DONE: also result, correct answer and explanation.
      */
-    public Result<Dto.QuestionDetail> getQuestionDetail(long bankId, long questionId) {
+    public Result<QuestionDetail> getQuestionDetail(long bankId, long questionId) {
         return guard(() -> {
             Optional<Question> found = repo.findQuestion(questionId);
             if (found.isEmpty() || found.get().bankId != bankId) {
                 return notFound("题目", questionId);
             }
             Question q = found.get();
-            String title = "";
-            for (Chapter c : repo.listChapters(bankId)) {
-                if (c.id == q.chapterId) {
-                    title = c.title;
-                }
-            }
-            QuestionView v = view(q, title);
+            QuestionView v = view(q, chapterTitleOf(bankId, q.chapterId));
             if (q.status == QuestionStatus.DONE) {
-                return Result.ok(new Dto.QuestionDetail(v, q.status, q.lastUserAnswer, q.isCorrect, q.answer,
+                return Result.ok(new QuestionDetail(v, q.status, q.lastUserAnswer, q.isCorrect, q.answer,
                         q.explanation));
             }
-            return Result.ok(new Dto.QuestionDetail(v, q.status, null, null, null, null));
+            return Result.ok(new QuestionDetail(v, q.status, null, null, null, null));
         });
     }
 
     /** bankId == null: all banks. correct = DONE questions whose last answer was right; wrong = wrong book size. */
-    public Result<Dto.Stats> getStats(Long bankId) {
+    public Result<Stats> getStats(Long bankId) {
         return guard(() -> {
             int total = 0, done = 0, correct = 0, wrong = 0;
             for (Bank b : repo.listBanks()) {
@@ -426,7 +427,7 @@ public class QuizService {
                 }
                 wrong += repo.countWrong(b.id, null, false);
             }
-            return Result.ok(new Dto.Stats(total, done, correct, wrong));
+            return Result.ok(new Stats(total, done, correct, wrong));
         });
     }
 
@@ -434,126 +435,290 @@ public class QuizService {
      * Memorize mode: returns the question along with its correct answer and explanation WITHOUT
      * changing the question's UNDONE/DONE status, history, or wrong book.
      */
-    public Result<Dto.QuestionDetail> getQuestionForMemorize(long bankId, long questionId) {
+    public Result<QuestionDetail> getQuestionForMemorize(long bankId, long questionId) {
         return guard(() -> {
             Optional<Question> found = repo.findQuestion(questionId);
             if (found.isEmpty() || found.get().bankId != bankId) {
                 return notFound("题目", questionId);
             }
             Question q = found.get();
-            String title = "";
-            for (Chapter c : repo.listChapters(bankId)) {
-                if (c.id == q.chapterId) {
-                    title = c.title;
-                }
-            }
-            return Result.ok(new Dto.QuestionDetail(view(q, title), q.status, q.lastUserAnswer,
-                    q.status == QuestionStatus.DONE ? q.isCorrect : null, q.answer, q.explanation));
+            return Result.ok(new QuestionDetail(view(q, chapterTitleOf(bankId, q.chapterId)), q.status,
+                    q.lastUserAnswer, q.status == QuestionStatus.DONE ? q.isCorrect : null,
+                    q.answer, q.explanation));
         });
     }
 
     // ------------------------------------------------------------------ progress record code sync
 
-    /** Exports progress (done/undone states, answers, wrong book) as a SHA-256 verified record code. */
+    /** Exports progress as a compact lossless PQ2 record code (default for identical banks). */
     public Result<String> exportProgressCode(long bankId) {
+        return exportProgressCode(bankId, false);
+    }
+
+    /**
+     * Exports progress as a SHA-256 verified record code.
+     *
+     * @param compatHashMode false -> compact binary {@code PQ2:} (same bank, 5-10x smaller);
+     *                       true  -> hash-keyed {@code PQ1:} (cross-version fuzzy matching).
+     */
+    public Result<String> exportProgressCode(long bankId, boolean compatHashMode) {
         return guard(() -> {
             if (repo.findBank(bankId).isEmpty()) {
                 return notFound("题库", bankId);
             }
-            Map<Long, String> chapterTitles = new HashMap<>();
-            for (Chapter c : repo.listChapters(bankId)) {
-                chapterTitles.put(c.id, c.title);
-            }
+            Map<Long, String> chapterTitles = chapterTitleMap(bankId);
             Map<Long, WrongQuestion> wrongByQ = new HashMap<>();
             for (WrongQuestion w : repo.listWrong(bankId, null, true)) {
                 wrongByQ.put(w.questionId, w);
             }
-            List<String> allHashes = new ArrayList<>();
-            List<app.quiz.core.sync.ProgressSyncCodec.Entry> entries = new ArrayList<>();
-            for (Question q : repo.listQuestions(bankId, null)) {
-                String chTitle = chapterTitles.getOrDefault(q.chapterId, "");
-                String qh = app.quiz.core.sync.ProgressSyncCodec.questionHash(chTitle, q.orderNo, q.stem);
+            List<Question> questions = repo.listQuestions(bankId, null);
+            List<String> allHashes = new ArrayList<>(questions.size());
+            List<ProgressSyncCodec.Entry> v1Entries = new ArrayList<>();
+            List<ProgressSyncCodec.CompactEntry> v2Entries = new ArrayList<>();
+            for (int idx = 0; idx < questions.size(); idx++) {
+                Question q = questions.get(idx);
+                String qh = ProgressSyncCodec.questionHash(chapterTitles.getOrDefault(q.chapterId, ""), q.orderNo, q.stem);
                 allHashes.add(qh);
                 WrongQuestion w = wrongByQ.get(q.id);
                 if (q.status == QuestionStatus.DONE || q.lastUserAnswer != null || w != null) {
-                    entries.add(new app.quiz.core.sync.ProgressSyncCodec.Entry(
-                            qh,
-                            q.status == QuestionStatus.DONE,
-                            q.lastUserAnswer,
-                            q.isCorrect,
-                            q.answeredAt == null ? 0L : q.answeredAt,
-                            w == null ? 0 : w.wrongCount,
-                            w == null ? 0L : w.lastWrongAt,
-                            w == null ? null : w.lastUserAnswer,
-                            w != null && w.resolved));
+                    long ansAt = q.answeredAt == null ? 0L : q.answeredAt;
+                    int wc = w == null ? 0 : w.wrongCount;
+                    long lwa = w == null ? 0L : w.lastWrongAt;
+                    String wla = w == null ? null : w.lastUserAnswer;
+                    boolean res = w != null && w.resolved;
+                    if (compatHashMode) {
+                        v1Entries.add(new ProgressSyncCodec.Entry(
+                                qh, q.status == QuestionStatus.DONE, q.lastUserAnswer, q.isCorrect,
+                                ansAt, wc, lwa, wla, res));
+                    } else {
+                        v2Entries.add(new ProgressSyncCodec.CompactEntry(
+                                idx, q.status == QuestionStatus.DONE, q.lastUserAnswer, q.isCorrect,
+                                ansAt, wc, lwa, wla, res));
+                    }
                 }
             }
-            String bHash = app.quiz.core.sync.ProgressSyncCodec.bankHash(allHashes);
-            return Result.ok(app.quiz.core.sync.ProgressSyncCodec.encode(bHash, entries));
+            String bHash = ProgressSyncCodec.bankHash(allHashes);
+            String code = compatHashMode
+                    ? ProgressSyncCodec.encode(bHash, v1Entries)
+                    : ProgressSyncCodec.encodeCompact(bHash, v2Entries);
+            return Result.ok(code);
         });
     }
 
-    /** Imports and verifies a SHA-256 progress record code into the given bank. */
-    public Result<Dto.SyncResult> importProgressCode(long bankId, String code) {
+    /** Imports and verifies a PQ2 (compact) or PQ1 (cross-version hash) progress record code. */
+    public Result<SyncResult> importProgressCode(long bankId, String code) {
         return guard(() -> {
             if (repo.findBank(bankId).isEmpty()) {
                 return notFound("题库", bankId);
             }
-            app.quiz.core.sync.ProgressSyncCodec.Decoded decoded;
+            ProgressSyncCodec.Decoded decoded;
             try {
-                decoded = app.quiz.core.sync.ProgressSyncCodec.decode(code);
+                decoded = ProgressSyncCodec.decode(code);
             } catch (IllegalArgumentException e) {
                 return Result.fail("INVALID_CODE", e.getMessage());
             }
-            Map<Long, String> chapterTitles = new HashMap<>();
-            for (Chapter c : repo.listChapters(bankId)) {
-                chapterTitles.put(c.id, c.title);
-            }
+            Map<Long, String> chapterTitles = chapterTitleMap(bankId);
+            List<Question> questions = repo.listQuestions(bankId, null);
             Map<String, Question> byHash = new HashMap<>();
-            List<String> allHashes = new ArrayList<>();
-            for (Question q : repo.listQuestions(bankId, null)) {
-                String chTitle = chapterTitles.getOrDefault(q.chapterId, "");
-                String qh = app.quiz.core.sync.ProgressSyncCodec.questionHash(chTitle, q.orderNo, q.stem);
+            List<String> allHashes = new ArrayList<>(questions.size());
+            for (Question q : questions) {
+                String qh = ProgressSyncCodec.questionHash(chapterTitles.getOrDefault(q.chapterId, ""), q.orderNo, q.stem);
                 byHash.put(qh, q);
                 allHashes.add(qh);
             }
-            boolean bankMatched = app.quiz.core.sync.ProgressSyncCodec.bankHash(allHashes)
-                    .equals(decoded.bankHash());
+            boolean bankMatched = ProgressSyncCodec.bankHash(allHashes).equals(decoded.bankHash());
+            if (decoded.version() == 2 && !bankMatched) {
+                return Result.fail("BANK_MISMATCH",
+                        "目标题库与 PQ2 同步码不匹配（题库内容有增删或顺序变动），请改用 PQ1 同步码进行模糊匹配同步");
+            }
             int[] counts = new int[3]; // matched, updated, wrongSynced
-            repo.inTransaction(() -> {
-                for (app.quiz.core.sync.ProgressSyncCodec.Entry e : decoded.entries()) {
-                    Question q = byHash.get(e.qHash());
-                    if (q == null) {
-                        continue;
+            int totalInCode;
+            if (decoded.version() == 2) {
+                totalInCode = decoded.entriesV2().size();
+                repo.inTransaction(() -> {
+                    for (ProgressSyncCodec.CompactEntry e : decoded.entriesV2()) {
+                        if (e.index() < 0 || e.index() >= questions.size()) continue;
+                        Question q = questions.get(e.index());
+                        applySyncedState(bankId, q, e.done(), e.lastUserAnswer(), e.isCorrect(),
+                                e.answeredAt(), e.wrongCount(), e.lastWrongAt(),
+                                e.wrongLastUserAnswer(), e.resolved(), counts);
                     }
-                    counts[0]++;
-                    q.status = e.done() ? QuestionStatus.DONE : QuestionStatus.UNDONE;
-                    q.lastUserAnswer = e.lastUserAnswer();
-                    q.isCorrect = e.isCorrect();
-                    q.answeredAt = e.answeredAt() == 0L ? null : e.answeredAt();
-                    repo.updateQuestionAnswerState(q);
-                    counts[1]++;
-
-                    if (e.wrongCount() > 0) {
-                        WrongQuestion w = repo.findWrongByQuestion(q.id).orElseGet(WrongQuestion::new);
-                        w.bankId = bankId;
-                        w.chapterId = q.chapterId;
-                        w.questionId = q.id;
-                        w.wrongCount = Math.max(w.wrongCount, e.wrongCount());
-                        w.lastWrongAt = Math.max(w.lastWrongAt, e.lastWrongAt());
-                        w.lastUserAnswer = e.wrongLastUserAnswer() != null
-                                ? e.wrongLastUserAnswer() : e.lastUserAnswer();
-                        w.resolved = e.resolved();
-                        repo.saveWrong(w);
-                        counts[2]++;
+                    return null;
+                });
+            } else {
+                totalInCode = decoded.entriesV1().size();
+                repo.inTransaction(() -> {
+                    for (ProgressSyncCodec.Entry e : decoded.entriesV1()) {
+                        Question q = byHash.get(e.qHash());
+                        if (q == null) continue;
+                        applySyncedState(bankId, q, e.done(), e.lastUserAnswer(), e.isCorrect(),
+                                e.answeredAt(), e.wrongCount(), e.lastWrongAt(),
+                                e.wrongLastUserAnswer(), e.resolved(), counts);
                     }
-                }
-                return null;
-            });
-            int unmatched = decoded.entries().size() - counts[0];
-            return Result.ok(new Dto.SyncResult(decoded.entries().size(), counts[0], counts[1],
+                    return null;
+                });
+            }
+            int unmatched = totalInCode - counts[0];
+            return Result.ok(new SyncResult(totalInCode, counts[0], counts[1],
                     counts[2], unmatched, bankMatched));
         });
+    }
+
+    private void applySyncedState(long bankId, Question q, boolean done, String lastUserAnswer,
+                                  Boolean isCorrect, long answeredAt, int wrongCount, long lastWrongAt,
+                                  String wrongLastUserAnswer, boolean resolved, int[] counts) {
+        counts[0]++;
+        q.status = done ? QuestionStatus.DONE : QuestionStatus.UNDONE;
+        q.lastUserAnswer = lastUserAnswer;
+        q.isCorrect = isCorrect;
+        q.answeredAt = answeredAt == 0L ? null : answeredAt;
+        repo.updateQuestionAnswerState(q);
+        counts[1]++;
+
+        if (wrongCount > 0) {
+            WrongQuestion w = repo.findWrongByQuestion(q.id).orElseGet(WrongQuestion::new);
+            w.bankId = bankId;
+            w.chapterId = q.chapterId;
+            w.questionId = q.id;
+            w.wrongCount = Math.max(w.wrongCount, wrongCount);
+            w.lastWrongAt = Math.max(w.lastWrongAt, lastWrongAt);
+            w.lastUserAnswer = wrongLastUserAnswer != null ? wrongLastUserAnswer : lastUserAnswer;
+            w.resolved = resolved;
+            repo.saveWrong(w);
+            counts[2]++;
+        }
+    }
+
+    // ------------------------------------------------------------------ internal bank package (.pqbank)
+
+    /**
+     * Exports the entire bank in lossless internal binary format (.pqbank) so another device can
+     * import it directly without Word parsing. Does not close {@code out}.
+     */
+    public Result<Integer> exportBankPackage(long bankId, boolean includeProgress, OutputStream out) {
+        return guard(() -> {
+            if (out == null) {
+                return Result.fail("INVALID_ARGUMENT", "输出流为空");
+            }
+            Optional<Bank> found = repo.findBank(bankId);
+            if (found.isEmpty()) {
+                return notFound("题库", bankId);
+            }
+            Bank bank = found.get();
+            Map<Long, WrongQuestion> wrongByQ = new HashMap<>();
+            if (includeProgress) {
+                for (WrongQuestion w : repo.listWrong(bankId, null, true)) {
+                    wrongByQ.put(w.questionId, w);
+                }
+            }
+            List<BankPackageCodec.ChapterData> chList = new ArrayList<>();
+            int totalQ = 0;
+            for (Chapter c : repo.listChapters(bankId)) {
+                List<BankPackageCodec.QuestionData> qList = new ArrayList<>();
+                for (Question q : repo.listQuestions(bankId, List.of(c.id))) {
+                    WrongQuestion w = includeProgress ? wrongByQ.get(q.id) : null;
+                    qList.add(new BankPackageCodec.QuestionData(
+                            q.orderNo, q.stem, q.options, q.answer, q.explanation,
+                            includeProgress ? q.status : QuestionStatus.UNDONE,
+                            includeProgress ? q.lastUserAnswer : null,
+                            includeProgress ? q.isCorrect : null,
+                            includeProgress ? q.answeredAt : null,
+                            w == null ? 0 : w.wrongCount,
+                            w == null ? 0L : w.lastWrongAt,
+                            w == null ? null : w.lastUserAnswer,
+                            w != null && w.resolved));
+                    totalQ++;
+                }
+                chList.add(new BankPackageCodec.ChapterData(c.title, c.orderNo, qList));
+            }
+            try {
+                BankPackageCodec.write(
+                        new BankPackageCodec.BankData(
+                                bank.name, bank.createdAt, includeProgress, chList), out);
+            } catch (IOException e) {
+                return Result.fail("IO_ERROR", "写入题库包失败: " + e.getMessage());
+            }
+            return Result.ok(totalQ);
+        });
+    }
+
+    /** Imports a .pqbank package. If {@code overrideName} is null/blank, uses the packaged bank name. */
+    public Result<ImportResult> importBankPackage(String overrideName, InputStream in) {
+        if (in == null) {
+            return Result.fail("INVALID_ARGUMENT", "输入流为空");
+        }
+        BankPackageCodec.BankData data;
+        try {
+            data = BankPackageCodec.read(in);
+        } catch (IOException | RuntimeException e) {
+            return Result.fail("INVALID_PACKAGE", "无法读取 .pqbank 题库包: " + e.getMessage());
+        }
+        int totalQ = data.questionCount();
+        if (totalQ == 0) {
+            return Result.fail("NO_QUESTIONS", "题库包中没有任何题目");
+        }
+        String finalName = (overrideName == null || overrideName.trim().isEmpty())
+                ? (data.name() == null || data.name().trim().isEmpty() ? "导入题库" : data.name().trim())
+                : overrideName.trim();
+        return guard(() -> {
+            long bankId = repo.inTransaction(() -> {
+                long id = repo.insertBank(finalName, clock.getAsLong());
+                for (BankPackageCodec.ChapterData ch : data.chapters()) {
+                    long chapterId = repo.insertChapter(new Chapter(0, id, ch.title(), ch.orderNo()));
+                    for (BankPackageCodec.QuestionData pq : ch.questions()) {
+                        Question q = new Question();
+                        q.bankId = id;
+                        q.chapterId = chapterId;
+                        q.orderNo = pq.orderNo();
+                        q.stem = pq.stem();
+                        q.options = new LinkedHashMap<>(pq.options());
+                        q.answer = pq.answer();
+                        q.explanation = pq.explanation();
+                        if (data.includesProgress()) {
+                            q.status = pq.status() == null ? QuestionStatus.UNDONE : pq.status();
+                            q.lastUserAnswer = pq.lastUserAnswer();
+                            q.isCorrect = pq.isCorrect();
+                            q.answeredAt = pq.answeredAt();
+                        }
+                        long qid = repo.insertQuestion(q);
+                        if (data.includesProgress() && pq.wrongCount() > 0) {
+                            WrongQuestion w = new WrongQuestion();
+                            w.bankId = id;
+                            w.chapterId = chapterId;
+                            w.questionId = qid;
+                            w.wrongCount = pq.wrongCount();
+                            w.lastWrongAt = pq.lastWrongAt();
+                            w.lastUserAnswer = pq.wrongLastUserAnswer() != null
+                                    ? pq.wrongLastUserAnswer() : pq.lastUserAnswer();
+                            w.resolved = pq.resolved();
+                            repo.saveWrong(w);
+                        }
+                    }
+                }
+                repo.updateBankQuestionCount(id, totalQ);
+                return id;
+            });
+            return Result.ok(new ImportResult(bankId, totalQ, 0, List.of()));
+        });
+    }
+
+    /** Auto-detects .pqbank (magic "PQB1") vs .docx and imports accordingly. */
+    public Result<ImportResult> importBankAuto(String name, InputStream stream) {
+        if (stream == null) {
+            return Result.fail("INVALID_ARGUMENT", "输入流为空");
+        }
+        try {
+            PushbackInputStream pb = new PushbackInputStream(stream, 4);
+            byte[] header = new byte[4];
+            int n = pb.read(header);
+            if (n > 0) pb.unread(header, 0, n);
+            if (n == 4 && BankPackageCodec.isBankPackage(header)) {
+                return importBankPackage(name, pb);
+            }
+            return importBank(name, pb);
+        } catch (IOException e) {
+            return Result.fail("IO_ERROR", "读取文件头失败: " + e.getMessage());
+        }
     }
 
     /**
@@ -606,6 +771,21 @@ public class QuizService {
 
     // ------------------------------------------------------------------ helpers
 
+    private String chapterTitleOf(long bankId, long chapterId) {
+        for (Chapter c : repo.listChapters(bankId)) {
+            if (c.id == chapterId) return c.title;
+        }
+        return "";
+    }
+
+    private Map<Long, String> chapterTitleMap(long bankId) {
+        Map<Long, String> map = new HashMap<>();
+        for (Chapter c : repo.listChapters(bankId)) {
+            map.put(c.id, c.title);
+        }
+        return map;
+    }
+
     private NextQuestion buildNext(long bankId, Long chapterId) {
         int total = repo.countQuestions(bankId, chapterId, null);
         int done = repo.countQuestions(bankId, chapterId, QuestionStatus.DONE);
@@ -614,13 +794,7 @@ public class QuizService {
         if (q.isEmpty()) {
             return new NextQuestion(null, progress);
         }
-        String title = "";
-        for (Chapter c : repo.listChapters(bankId)) {
-            if (c.id == q.get().chapterId) {
-                title = c.title;
-            }
-        }
-        return new NextQuestion(view(q.get(), title), progress);
+        return new NextQuestion(view(q.get(), chapterTitleOf(bankId, q.get().chapterId)), progress);
     }
 
     private static QuestionView view(Question q, String chapterTitle) {

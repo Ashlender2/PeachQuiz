@@ -1,23 +1,37 @@
 package app.quiz.app;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.appbar.MaterialToolbar;
-import com.google.android.material.snackbar.Snackbar;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import app.quiz.core.service.Dto.ChapterInfo;
+import app.quiz.core.service.Dto.SyncResult;
+import app.quiz.core.service.Result;
+import app.quiz.core.sync.ProgressSyncCodec;
 
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,6 +44,20 @@ public class BankActivity extends AppCompatActivity {
     private final List<ChapterInfo> chapters = new ArrayList<>();
     private Adapter adapter;
     private View root;
+    private String pendingSyncCode;
+    private boolean pendingExportProgress = true;
+
+    private final ActivityResultLauncher<String> saveSyncFile = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/octet-stream"),
+            this::writeSyncFile);
+
+    private final ActivityResultLauncher<String[]> openSyncFile = registerForActivityResult(
+            new ActivityResultContracts.OpenDocument(),
+            this::readSyncFile);
+
+    private final ActivityResultLauncher<String> saveBankFile = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/octet-stream"),
+            this::writeBankFile);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,76 +88,162 @@ public class BankActivity extends AppCompatActivity {
     }
 
     private void showSyncMenu() {
-        String[] options = {"导出记录码（SHA256 校验）", "导入记录码同步进度"};
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("进度记录码同步")
+        String[] options = {
+                "导出PQ2同步码（推荐，体积较小）",
+                "导出PQ1同步码（体积较大，兼容性较好，可模糊匹配）",
+                "粘贴同步码同步进度",
+                "从 .pqsync 文件导入进度",
+                "导出完整题库（.pqbank，含当前进度）",
+                "导出纯净题库（.pqbank，不含进度）"
+        };
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("同步与导出")
                 .setItems(options, (d, which) -> {
-                    if (which == 0) exportCode();
-                    else showImportCodeDialog();
+                    switch (which) {
+                        case 0 -> exportCode(false);
+                        case 1 -> exportCode(true);
+                        case 2 -> showImportCodeDialog();
+                        case 3 -> openSyncFile.launch(new String[]{"*/*"});
+                        case 4 -> {
+                            pendingExportProgress = true;
+                            saveBankFile.launch(bankName + ".pqbank");
+                        }
+                        case 5 -> {
+                            pendingExportProgress = false;
+                            saveBankFile.launch(bankName + "-纯净.pqbank");
+                        }
+                    }
                 })
                 .show();
     }
 
-    private void exportCode() {
+    private void exportCode(boolean compatV1) {
         QuizStore.get(this).run(
-                () -> QuizStore.get(this).service().exportProgressCode(bankId),
+                () -> QuizStore.get(this).service().exportProgressCode(bankId, compatV1),
                 res -> {
                     if (!res.success || res.data == null) {
                         QuizStore.snack(root, "导出失败：" + res.message);
                         return;
                     }
                     String code = res.data;
-                    android.widget.ScrollView sv = new android.widget.ScrollView(this);
+                    pendingSyncCode = code;
+                    boolean tooLong = code.length() > ProgressSyncCodec.CLIPBOARD_WARN_CHARS;
+                    String label = compatV1 ? "PQ1 同步码" : "PQ2 同步码";
+
+                    if (tooLong) {
+                        new MaterialAlertDialogBuilder(this)
+                                .setTitle(label + "较长")
+                                .setMessage("当前同步码约 " + (code.length() / 1024)
+                                        + " KB（" + code.length()
+                                        + " 字符），直接复制到剪贴板可能溢出或卡顿，建议导出为 .pqsync 文件传输。")
+                                .setPositiveButton("导出 .pqsync 文件", (d, w) ->
+                                        saveSyncFile.launch(bankName + ".pqsync"))
+                                .setNeutralButton("仍要复制", (d, w) -> copySyncCode(code))
+                                .setNegativeButton("取消", null)
+                                .show();
+                        return;
+                    }
+
+                    ScrollView sv = new ScrollView(this);
                     TextView tv = new TextView(this);
                     tv.setText(code);
                     tv.setTextIsSelectable(true);
-                    tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+                    tv.setTypeface(Typeface.MONOSPACE);
                     tv.setTextSize(12f);
                     int pad = (int) (16 * getResources().getDisplayMetrics().density);
                     tv.setPadding(pad, pad, pad, pad);
                     sv.addView(tv);
-                    new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                            .setTitle("导出记录码（含 SHA256 校验）")
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle(label + "（" + code.length() + " 字符）")
                             .setView(sv)
-                            .setNeutralButton("复制全部", (d, w) -> {
-                                android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                                        getSystemService(CLIPBOARD_SERVICE);
-                                if (cm != null) {
-                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("quiz_sync_code", code));
-                                    QuizStore.snack(root, "已复制记录码");
-                                }
-                            })
-                            .setPositiveButton("关闭", null)
+                            .setPositiveButton("复制全部", (d, w) -> copySyncCode(code))
+                            .setNeutralButton("存为 .pqsync", (d, w) ->
+                                    saveSyncFile.launch(bankName + ".pqsync"))
+                            .setNegativeButton("关闭", null)
                             .show();
                 });
     }
 
+    private void copySyncCode(String code) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("quiz_sync_code", code));
+                QuizStore.snack(root, "已复制同步码");
+            }
+        } catch (RuntimeException e) {
+            QuizStore.snack(root, "剪贴板复制失败（内容过大），请改用 .pqsync 文件导出");
+        }
+    }
+
+    private void writeSyncFile(Uri uri) {
+        if (uri == null || pendingSyncCode == null) return;
+        String code = pendingSyncCode;
+        QuizStore.get(this).run(() -> {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) return false;
+                out.write(code.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                return true;
+            }
+        }, ok -> QuizStore.snack(root, Boolean.TRUE.equals(ok) ? "已导出 .pqsync 同步文件" : "写入 .pqsync 失败"));
+    }
+
+    private void readSyncFile(Uri uri) {
+        if (uri == null) return;
+        QuizStore.get(this).run(() -> {
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) return Result.<SyncResult>fail("IO_ERROR", "无法打开文件");
+                String code = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                return QuizStore.get(this).service().importProgressCode(bankId, code);
+            }
+        }, res -> onSyncResult(res, "文件同步完成"));
+    }
+
+    private void onSyncResult(Result<SyncResult> res, String prefix) {
+        if (res.success && res.data != null) {
+            var sr = res.data;
+            String msg = prefix + "：更新 " + sr.updatedCount() + " 题，错题 " + sr.wrongSyncedCount() + " 题"
+                    + (sr.unmatchedCount() > 0 ? "，未匹配 " + sr.unmatchedCount() : "");
+            QuizStore.snack(root, msg);
+            load();
+        } else {
+            QuizStore.snack(root, "同步失败：" + res.message);
+        }
+    }
+
+    private void writeBankFile(Uri uri) {
+        if (uri == null) return;
+        boolean withProg = pendingExportProgress;
+        QuizStore.get(this).run(() -> {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                return QuizStore.get(this).service().exportBankPackage(bankId, withProg, out);
+            }
+        }, res -> {
+            if (res.success) {
+                QuizStore.snack(root, "已导出题库包（" + res.data + " 题）");
+            } else {
+                QuizStore.snack(root, "导出题库包失败：" + res.message);
+            }
+        });
+    }
+
     private void showImportCodeDialog() {
-        android.widget.EditText et = new android.widget.EditText(this);
-        et.setHint("粘贴 PQ1:... 记录码");
+        EditText et = new EditText(this);
+        et.setHint("粘贴 PQ2:... 或 PQ1:... 同步码");
         et.setMinLines(4);
         et.setMaxLines(8);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         et.setPadding(pad, pad, pad, pad);
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("导入记录码同步进度")
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("导入同步码")
                 .setView(et)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("校验并同步", (d, w) -> {
                     String raw = et.getText() == null ? "" : et.getText().toString().trim();
                     QuizStore.get(this).run(
                             () -> QuizStore.get(this).service().importProgressCode(bankId, raw),
-                            res -> {
-                                if (res.success && res.data != null) {
-                                    var sr = res.data;
-                                    String msg = "同步完成：更新 " + sr.updatedCount() + " 题，错题 " + sr.wrongSyncedCount() + " 题"
-                                            + (sr.unmatchedCount() > 0 ? "，未匹配 " + sr.unmatchedCount() : "");
-                                    QuizStore.snack(root, msg);
-                                    load();
-                                } else {
-                                    QuizStore.snack(root, "同步失败：" + res.message);
-                                }
-                            });
+                            res -> onSyncResult(res, "同步完成"));
                 })
                 .show();
     }

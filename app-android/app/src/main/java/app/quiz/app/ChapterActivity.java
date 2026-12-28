@@ -15,7 +15,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.snackbar.Snackbar;
 
 import app.quiz.core.model.QuestionStatus;
 import app.quiz.core.service.Dto.QuestionBrief;
@@ -65,7 +64,7 @@ public class ChapterActivity extends AppCompatActivity {
 
         findViewById(R.id.btn_reset_chapter).setOnClickListener(v -> {
             String[] choices = {"重刷本章错题（保留答对题状态）", "重刷本章全部（全部重置为未做）"};
-            new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            new MaterialAlertDialogBuilder(this)
                     .setTitle("重刷本章")
                     .setItems(choices, (d, which) -> {
                         if (which == 0) {

@@ -8,8 +8,6 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Toolkit;
-import java.awt.datatransfer.StringSelection;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -17,14 +15,12 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
-import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 public class ImportPanel extends JPanel {
@@ -47,7 +43,7 @@ public class ImportPanel extends JPanel {
         this.app = app;
         setLayout(new BorderLayout());
         setBackground(Theme.BG);
-        add(HomePanel.pageHeader("导入题库", "纯离线解析 .docx Word 文件"), BorderLayout.NORTH);
+        add(HomePanel.pageHeader("导入题库", "纯离线解析 .docx Word 题库或 .pqbank 题库包"), BorderLayout.NORTH);
 
         ScrollablePanel body = new ScrollablePanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
@@ -69,7 +65,7 @@ public class ImportPanel extends JPanel {
         JPanel btns = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 6));
         btns.setOpaque(false);
         btns.setAlignmentX(LEFT_ALIGNMENT);
-        JButton btnPick = new JButton("选择 .docx 文件");
+        JButton btnPick = new JButton("选择 .docx / .pqbank 文件");
         btnPick.addActionListener(e -> pickFile());
         btnImport.setEnabled(false);
         btnImport.addActionListener(e -> doImportFile());
@@ -128,12 +124,12 @@ public class ImportPanel extends JPanel {
 
     private void pickFile() {
         JFileChooser fc = new JFileChooser();
-        fc.setFileFilter(new FileNameExtensionFilter("Word 文档 (*.docx)", "docx"));
+        fc.setFileFilter(new FileNameExtensionFilter("题库文件 (*.docx, *.pqbank)", "docx", "pqbank"));
         if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         pickedFile = fc.getSelectedFile();
         pickedLabel.setText("已选择：" + pickedFile.getName());
         if (nameField.getText().trim().isEmpty()) {
-            nameField.setText(pickedFile.getName().replaceFirst("(?i)\\.docx$", ""));
+            nameField.setText(pickedFile.getName().replaceFirst("(?i)\\.(docx|pqbank)$", ""));
         }
         btnImport.setEnabled(true);
     }
@@ -141,9 +137,9 @@ public class ImportPanel extends JPanel {
     private void doImportFile() {
         if (pickedFile == null) return;
         String name = nameField.getText().trim();
-        if (name.isEmpty()) name = pickedFile.getName().replaceFirst("(?i)\\.docx$", "");
+        if (name.isEmpty()) name = pickedFile.getName().replaceFirst("(?i)\\.(docx|pqbank)$", "");
         try (FileInputStream in = new FileInputStream(pickedFile)) {
-            showResult(name, app.service().importBank(name, in));
+            showResult(name, app.service().importBankAuto(name, in));
         } catch (Exception e) {
             app.toastError("读取文件失败：" + e.getMessage());
         }
@@ -213,29 +209,7 @@ public class ImportPanel extends JPanel {
     }
 
     private void showDebugDialog() {
-        JDialog dlg = new JDialog(SwingUtilities.getWindowAncestor(this), "导入错误详情 / Debug");
-        dlg.setSize(680, 480);
-        dlg.setLocationRelativeTo(this);
-        dlg.setLayout(new BorderLayout());
-
-        JTextArea area = new JTextArea(lastDebugText);
-        area.setEditable(false);
-        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        area.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-        dlg.add(new JScrollPane(area), BorderLayout.CENTER);
-
-        JPanel bot = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
-        JButton copy = new JButton("复制全部");
-        copy.addActionListener(e -> {
-            Toolkit.getDefaultToolkit().getSystemClipboard()
-                    .setContents(new StringSelection(lastDebugText), null);
-            app.toast("已复制 Debug 信息到剪贴板");
-        });
-        JButton close = new JButton("关闭");
-        close.addActionListener(e -> dlg.dispose());
-        bot.add(copy);
-        bot.add(close);
-        dlg.add(bot, BorderLayout.SOUTH);
-        dlg.setVisible(true);
+        PcDialogs.showTextDialog(this, app, "导入错误详情 / Debug", lastDebugText,
+                680, 480, "已复制 Debug 信息到剪贴板");
     }
 }

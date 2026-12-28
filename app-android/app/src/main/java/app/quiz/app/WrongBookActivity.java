@@ -1,5 +1,6 @@
 package app.quiz.app;
 
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -253,7 +254,7 @@ public class WrongBookActivity extends AppCompatActivity {
         }
         long[] ids = new long[scopeIds.size()];
         for (int i = 0; i < ids.length; i++) ids[i] = scopeIds.get(i);
-        android.content.Intent intent = new android.content.Intent(this, QuizActivity.class);
+        Intent intent = new Intent(this, QuizActivity.class);
         intent.putExtra(QuizActivity.EXTRA_BANK_ID, bankId);
         intent.putExtra(QuizActivity.EXTRA_CHAPTER_TITLE, reviewMode ? "错题复盘" : "独立错题练习");
         intent.putExtra(QuizActivity.EXTRA_QUESTION_ID, startQid > 0 ? startQid : ids[0]);

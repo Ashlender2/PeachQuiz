@@ -22,10 +22,12 @@ import java.util.prefs.Preferences;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
@@ -101,7 +103,7 @@ public class QuizPcApp extends JFrame {
         sidebar.add(wrapNav(navProfile));
         sidebar.add(Box.createVerticalGlue());
 
-        JLabel footer = new JLabel("v1.1.4  无网络访问");
+        JLabel footer = new JLabel("v1.2.0  无网络访问");
         footer.setFont(Theme.font(Font.PLAIN, 11));
         footer.setForeground(Theme.TEXT_MUTED);
         footer.setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 14));
@@ -262,10 +264,6 @@ public class QuizPcApp extends JFrame {
         return defaultStudyMode() == StudyMode.QUICK ? AnswerMode.QUICK : AnswerMode.PRACTICE;
     }
 
-    public void setDefaultMode(AnswerMode mode) {
-        setDefaultStudyMode(mode == AnswerMode.QUICK ? StudyMode.QUICK : StudyMode.PRACTICE);
-    }
-
     public static void main(String[] args) {
         FlatLightLaf.setup();
         UIManager.put("defaultFont", Theme.font(Font.PLAIN, 13));
@@ -275,9 +273,9 @@ public class QuizPcApp extends JFrame {
         UIManager.put("Component.accentColor", Theme.PRIMARY);
         // Prevent focused JButtons on any page from hijacking the Space key
         Object btnMap = UIManager.get("Button.focusInputMap");
-        if (btnMap instanceof javax.swing.InputMap im) {
-            im.remove(javax.swing.KeyStroke.getKeyStroke("SPACE"));
-            im.remove(javax.swing.KeyStroke.getKeyStroke("released SPACE"));
+        if (btnMap instanceof InputMap im) {
+            im.remove(KeyStroke.getKeyStroke("SPACE"));
+            im.remove(KeyStroke.getKeyStroke("released SPACE"));
         }
 
         SwingUtilities.invokeLater(() -> {

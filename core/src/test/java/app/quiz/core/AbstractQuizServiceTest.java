@@ -428,31 +428,91 @@ public abstract class AbstractQuizServiceTest {
         answerNext(ch(0), true);  // 1-2 right
         answerNext(ch(1), false); // 2-1 wrong
 
-        Result<String> exported = service.exportProgressCode(bankId);
-        assertTrue(exported.success, exported.toString());
-        String code = exported.data;
-        assertTrue(code.startsWith("PQ1:"));
+        // Default is compact PQ2:
+        Result<String> exportedV2 = service.exportProgressCode(bankId);
+        assertTrue(exportedV2.success, exportedV2.toString());
+        String codeV2 = exportedV2.data;
+        assertTrue(codeV2.startsWith("PQ2:"));
+
+        // Compat cross-version is PQ1:
+        Result<String> exportedV1 = service.exportProgressCode(bankId, true);
+        assertTrue(exportedV1.success, exportedV1.toString());
+        String codeV1 = exportedV1.data;
+        assertTrue(codeV1.startsWith("PQ1:"));
+        assertTrue(codeV2.length() < codeV1.length(), "PQ2 should be more compact than PQ1");
 
         // Tamper should fail SHA-256 checksum
-        String tampered = code.substring(0, code.length() - 1) + (code.endsWith("a") ? "b" : "a");
+        String tampered = codeV2.substring(0, codeV2.length() - 1) + (codeV2.endsWith("a") ? "b" : "a");
         Result<app.quiz.core.service.Dto.SyncResult> bad = service.importProgressCode(bankId, tampered);
         assertFalse(bad.success);
         assertEquals("INVALID_CODE", bad.code);
 
-        // Import into a brand-new bank instance (different row IDs!)
-        long bank2 = importSample("同步目标库");
-        Result<app.quiz.core.service.Dto.SyncResult> sync = service.importProgressCode(bank2, code);
-        assertTrue(sync.success, sync.toString());
-        assertTrue(sync.data.bankHashMatched());
-        assertEquals(3, sync.data.matchedCount());
-        assertEquals(3, sync.data.updatedCount());
-        assertEquals(2, sync.data.wrongSyncedCount());
-        assertEquals(0, sync.data.unmatchedCount());
+        // Import PQ2 into an identical bank (different row IDs)
+        long bank2 = importSample("同步目标库PQ2");
+        Result<app.quiz.core.service.Dto.SyncResult> syncV2 = service.importProgressCode(bank2, codeV2);
+        assertTrue(syncV2.success, syncV2.toString());
+        assertTrue(syncV2.data.bankHashMatched());
+        assertEquals(3, syncV2.data.matchedCount());
+        assertEquals(3, syncV2.data.updatedCount());
+        assertEquals(2, syncV2.data.wrongSyncedCount());
+        assertEquals(0, syncV2.data.unmatchedCount());
+        var st2 = service.getStats(bank2).data;
+        assertEquals(3, st2.done());
+        assertEquals(1, st2.correct());
+        assertEquals(2, st2.wrong());
 
-        var st = service.getStats(bank2).data;
-        assertEquals(3, st.done());
+        // Import PQ2 into a different bank -> BANK_MISMATCH; PQ1 -> fuzzy matches!
+        byte[] subsetDoc = TestDocx.build(List.of(
+                "一、计算机基础",
+                "1. 计算机中 CPU 的中文名称是？",
+                "A.中央处理器 B.显示器",
+                "答案：A",
+                "解析：CPU"));
+        long bankSubset = service.importBank("子集题库", new ByteArrayInputStream(subsetDoc)).data.bankId();
+        assertEquals("BANK_MISMATCH", service.importProgressCode(bankSubset, codeV2).code);
+        Result<app.quiz.core.service.Dto.SyncResult> syncV1 = service.importProgressCode(bankSubset, codeV1);
+        assertTrue(syncV1.success, syncV1.toString());
+        assertFalse(syncV1.data.bankHashMatched());
+        assertEquals(1, syncV1.data.matchedCount());
+        assertEquals(1, syncV1.data.wrongSyncedCount());
+    }
+
+    @Test
+    void bankPackageExportAndImportLossless() throws Exception {
+        answerNext(ch(0), false); // 1-1 wrong
+        answerNext(ch(0), true);  // 1-2 right
+
+        // Export WITH progress
+        ByteArrayOutputStream withProg = new ByteArrayOutputStream();
+        Result<Integer> ex = service.exportBankPackage(bankId, true, withProg);
+        assertTrue(ex.success, ex.toString());
+        assertEquals(9, ex.data);
+
+        // Auto-detect import .pqbank
+        Result<ImportResult> imp = service.importBankAuto("", new ByteArrayInputStream(withProg.toByteArray()));
+        assertTrue(imp.success, imp.toString());
+        assertEquals(9, imp.data.questionCount());
+        long importedId = imp.data.bankId();
+        var st = service.getStats(importedId).data;
+        assertEquals(9, st.total());
+        assertEquals(2, st.done());
         assertEquals(1, st.correct());
-        assertEquals(2, st.wrong());
+        assertEquals(1, st.wrong());
+
+        // Export WITHOUT progress
+        ByteArrayOutputStream clean = new ByteArrayOutputStream();
+        assertTrue(service.exportBankPackage(bankId, false, clean).success);
+        long cleanId = service.importBankAuto("纯净导出库", new ByteArrayInputStream(clean.toByteArray())).data.bankId();
+        var stClean = service.getStats(cleanId).data;
+        assertEquals(9, stClean.total());
+        assertEquals(0, stClean.done());
+        assertEquals(0, stClean.wrong());
+
+        // Tampered .pqbank fails SHA-256
+        byte[] corrupted = withProg.toByteArray();
+        corrupted[corrupted.length - 1] ^= 0xFF;
+        assertEquals("INVALID_PACKAGE",
+                service.importBankPackage("bad", new ByteArrayInputStream(corrupted)).code);
     }
 
     @Test

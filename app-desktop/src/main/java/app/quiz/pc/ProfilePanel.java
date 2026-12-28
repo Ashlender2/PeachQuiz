@@ -1,10 +1,11 @@
 package app.quiz.pc;
 
-import app.quiz.core.model.AnswerMode;
 import app.quiz.core.model.Bank;
 import app.quiz.core.service.Dto.Stats;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dialog;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -156,7 +157,7 @@ public class ProfilePanel extends JPanel {
 
     private void captureKey(KeyBindings.Action action) {
         JDialog dlg = new JDialog(SwingUtilities.getWindowAncestor(this), "绑定快捷键",
-                java.awt.Dialog.ModalityType.APPLICATION_MODAL);
+                Dialog.ModalityType.APPLICATION_MODAL);
         dlg.setSize(320, 150);
         dlg.setLocationRelativeTo(this);
         dlg.setLayout(new BorderLayout());
@@ -188,7 +189,7 @@ public class ProfilePanel extends JPanel {
         dlg.setVisible(true);
     }
 
-    private static JPanel statCard(String label, JLabel value, java.awt.Color color) {
+    private static JPanel statCard(String label, JLabel value, Color color) {
         JPanel p = Theme.card();
         p.setLayout(new GridLayout(2, 1, 0, 4));
         value.setFont(Theme.font(Font.BOLD, 24));

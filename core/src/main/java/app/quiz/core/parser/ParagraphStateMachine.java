@@ -52,7 +52,6 @@ public class ParagraphStateMachine {
         final List<ParsedBank.Chapter> chapters = new ArrayList<>();
         final List<ParsedBank.Error> errors = new ArrayList<>();
         String chapterTitle;
-        int chapterOrder;
         List<ParsedBank.Question> chapterQuestions;
         Draft draft;
         State state = State.IDLE;
@@ -85,7 +84,6 @@ public class ParagraphStateMachine {
             commit(r);
             closeChapter(r);
             r.chapterTitle = m.group(1) + "、" + m.group(2).trim();
-            r.chapterOrder++;
             r.chapterQuestions = new ArrayList<>();
             r.state = State.IDLE;
             return;
@@ -228,7 +226,6 @@ public class ParagraphStateMachine {
         }
         if (r.chapterQuestions == null) { // question before any chapter heading
             r.chapterTitle = DEFAULT_CHAPTER_TITLE;
-            r.chapterOrder++;
             r.chapterQuestions = new ArrayList<>();
         }
         r.chapterQuestions.add(new ParsedBank.Question(d.no, stem, d.options, answer, explanation));
