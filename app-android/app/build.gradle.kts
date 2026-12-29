@@ -10,8 +10,8 @@ android {
         applicationId = "app.quiz.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.2.2"
     }
 
     signingConfigs {

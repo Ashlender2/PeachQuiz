@@ -198,6 +198,14 @@ public class SqliteQuizRepository implements QuizRepository, AutoCloseable {
         });
     }
 
+    @Override
+    public void updateBankName(long bankId, String name) {
+        update("UPDATE bank SET name=? WHERE id=?", ps -> {
+            ps.setString(1, name);
+            ps.setLong(2, bankId);
+        });
+    }
+
     private static Bank bank(ResultSet rs) throws SQLException {
         return new Bank(rs.getLong(1), rs.getString(2), rs.getInt(3), rs.getLong(4));
     }

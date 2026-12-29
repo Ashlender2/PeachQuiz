@@ -2,7 +2,11 @@ package app.quiz.app;
 
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -13,7 +17,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.snackbar.Snackbar;
 
 import app.quiz.core.model.AnswerMode;
 import app.quiz.core.model.QuestionStatus;
@@ -59,6 +62,14 @@ public class QuizActivity extends AppCompatActivity {
     private LinearLayout llOptions;
     private MaterialCardView cardResult;
 
+    // Horizontal swipe state
+    private int touchSlop;
+    private float swipeDownX, swipeDownY;
+    private boolean swipeTracking = false;
+    private boolean swipeDragging = false;
+    private boolean transitioning = false;
+    private final int[] scrollLoc = new int[2];
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -85,6 +96,7 @@ public class QuizActivity extends AppCompatActivity {
         btnRedo = findViewById(R.id.btn_redo_one);
         pb = findViewById(R.id.pb_quiz);
         scroll = findViewById(R.id.scroll_quiz);
+        touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         tvType = findViewById(R.id.tv_q_type);
         tvStatus = findViewById(R.id.tv_q_status);
         tvPos = findViewById(R.id.tv_q_pos);
@@ -115,12 +127,8 @@ public class QuizActivity extends AppCompatActivity {
         });
 
         btnSubmit.setOnClickListener(v -> submitSelected());
-        btnPrev.setOnClickListener(v -> {
-            if (index > 0) loadQuestion(index - 1);
-        });
-        btnNext.setOnClickListener(v -> {
-            if (index + 1 < questionIds.size()) loadQuestion(index + 1);
-        });
+        btnPrev.setOnClickListener(v -> goPrevious());
+        btnNext.setOnClickListener(v -> goNext());
         btnRedo.setOnClickListener(v -> redoCurrent());
 
         if (extraIds != null && extraIds.length > 0) {
@@ -161,7 +169,118 @@ public class QuizActivity extends AppCompatActivity {
         }
     }
 
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (scroll != null && !transitioning && !questionIds.isEmpty()) {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    scroll.getLocationOnScreen(scrollLoc);
+                    float rawY = ev.getRawY();
+                    swipeTracking = rawY >= scrollLoc[1] && rawY <= scrollLoc[1] + scroll.getHeight();
+                    swipeDragging = false;
+                    swipeDownX = ev.getX();
+                    swipeDownY = ev.getY();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (swipeTracking) {
+                        float dx = ev.getX() - swipeDownX;
+                        float dy = ev.getY() - swipeDownY;
+                        if (!swipeDragging) {
+                            if (Math.abs(dy) > touchSlop && Math.abs(dy) >= Math.abs(dx)) {
+                                swipeTracking = false;
+                            } else if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.3f) {
+                                swipeDragging = true;
+                                MotionEvent cancel = MotionEvent.obtain(ev);
+                                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                                super.dispatchTouchEvent(cancel);
+                                cancel.recycle();
+                            }
+                        }
+                        if (swipeDragging) {
+                            boolean atEdge = (dx > 0 && index == 0)
+                                    || (dx < 0 && index + 1 >= questionIds.size());
+                            float factor = atEdge ? 0.22f : 0.62f;
+                            scroll.setTranslationX(dx * factor);
+                            if (!atEdge && scroll.getWidth() > 0) {
+                                float ratio = Math.min(0.35f, Math.abs(dx) / (scroll.getWidth() * 1.4f));
+                                scroll.setAlpha(1f - ratio);
+                            }
+                            return true;
+                        }
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (swipeDragging) {
+                        swipeDragging = false;
+                        swipeTracking = false;
+                        float dx = ev.getX() - swipeDownX;
+                        float density = getResources().getDisplayMetrics().density;
+                        float threshold = Math.max(42f * density, scroll.getWidth() * 0.105f);
+                        if (ev.getActionMasked() == MotionEvent.ACTION_UP && dx < -threshold) {
+                            goNext();
+                        } else if (ev.getActionMasked() == MotionEvent.ACTION_UP && dx > threshold) {
+                            goPrevious();
+                        } else {
+                            snapBack();
+                        }
+                        return true;
+                    }
+                    swipeTracking = false;
+                    break;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private void goPrevious() {
+        if (transitioning || questionIds.isEmpty()) return;
+        if (index <= 0) {
+            snapBack();
+            QuizStore.snack(scroll, "已经是第一题了");
+            return;
+        }
+        navigateWithAnim(index - 1, -1);
+    }
+
+    private void goNext() {
+        if (transitioning || questionIds.isEmpty()) return;
+        if (index + 1 >= questionIds.size()) {
+            snapBack();
+            QuizStore.snack(scroll, "已经是最后一题了");
+            return;
+        }
+        navigateWithAnim(index + 1, 1);
+    }
+
+    private void snapBack() {
+        scroll.animate().cancel();
+        scroll.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(180)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
+    private void navigateWithAnim(int targetIndex, int dir) {
+        transitioning = true;
+        float dist = Math.max(scroll.getWidth(), 300) * 0.35f;
+        scroll.animate().cancel();
+        scroll.animate()
+                .translationX(-dir * dist)
+                .alpha(0f)
+                .setDuration(120)
+                .setInterpolator(new AccelerateInterpolator())
+                .withEndAction(() -> loadQuestion(targetIndex, dir))
+                .start();
+    }
+
     private void loadQuestion(int idx) {
+        loadQuestion(idx, 0);
+    }
+
+    private void loadQuestion(int idx, int enterDir) {
         index = idx;
         long qid = questionIds.get(idx);
         boolean needAnswer = memorizeMode || isolated;
@@ -170,11 +289,31 @@ public class QuizActivity extends AppCompatActivity {
                         ? QuizStore.get(this).service().getQuestionForMemorize(bankId, qid)
                         : QuizStore.get(this).service().getQuestionDetail(bankId, qid),
                 res -> {
-                    if (!res.success || res.data == null) return;
+                    if (!res.success || res.data == null) {
+                        transitioning = false;
+                        snapBack();
+                        return;
+                    }
                     current = res.data;
                     selected.clear();
                     scroll.scrollTo(0, 0);
                     render();
+                    if (enterDir != 0) {
+                        float dist = Math.max(scroll.getWidth(), 300) * 0.35f;
+                        scroll.setTranslationX(enterDir * dist);
+                        scroll.setAlpha(0f);
+                        scroll.animate()
+                                .translationX(0f)
+                                .alpha(1f)
+                                .setDuration(180)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .withEndAction(() -> transitioning = false)
+                                .start();
+                    } else {
+                        scroll.setTranslationX(0f);
+                        scroll.setAlpha(1f);
+                        transitioning = false;
+                    }
                 });
     }
 
@@ -201,8 +340,8 @@ public class QuizActivity extends AppCompatActivity {
         pb.setProgress(questionIds.isEmpty() ? 0 : Math.round((index + 1) * 100f / questionIds.size()));
         tvStem.setText(q.orderNo() + ". " + q.stem());
 
-        btnPrev.setEnabled(index > 0);
-        btnNext.setEnabled(index + 1 < questionIds.size());
+        btnPrev.setAlpha(index > 0 ? 1f : 0.45f);
+        btnNext.setAlpha(index + 1 < questionIds.size() ? 1f : 0.45f);
         boolean canRedo = isolated ? isolatedAnswers.containsKey(q.id()) : (!memorizeMode && mainDone);
         btnRedo.setVisibility(canRedo ? View.VISIBLE : View.INVISIBLE);
 

@@ -9,6 +9,8 @@
 
 ## 功能亮点
 
+双端均可在「个人」页面重命名题库，保留原有进度和错题记录。
+
 ### 共享后端库（`core` / `desktop` / `android`）
 - **纯 Java 17 核心模块**，零第三方运行时依赖，不引入 Apache POI，不启动 HTTP 服务。
 - **`.docx` 解析与导出**：基于 `ZipInputStream` + 字符串状态机读取 `word/document.xml`，支持：
@@ -28,9 +30,9 @@
 ### 安卓端（`app-android/`）
 - Material 3 浅色 / 深色自适应界面，**无网络权限**，数据全本地存储。
 - 底部三大模块：**主页**（题库列表与进度） / **导入**（自动识别 `.docx` / `.pqbank` 或一键导入内置示例题库） / **个人**（刷题统计、默认模式切换、题库管理）。
-- 完整刷题链路：主页 → 题库（点击「同步/导出」进行 PQ2/PQ1 同步码、`.pqsync` 与 `.pqbank` 导入导出） → 章节列表 → **章节预览（自适应题号网格，支持分枝选择重刷本章错题 / 重刷本章全部）** → 点击题号进入刷题界面。
+- 完整刷题链路：主页 → 题库（点击「同步/导出」进行 PQ2/PQ1 同步码、`.pqsync` 与 `.pqbank` 导入导出） → 章节列表 → **章节预览（自适应题号网格，支持分枝选择重刷本章错题 / 重刷本章全部）** → 点击题号进入刷题界面，左右滑动可切换题目。
 - **三种刷题模式**：练习模式、快刷模式、**背题模式**（直看答案与解析，不改变主线 `UNDONE`/`DONE` 状态）。
-- **错题本增强**：按章节筛选、**长按 1.5 秒进入多选并支持左侧滑动连选**、点击错题进入复盘、**独立错题练习**（不干涉主线进度）、清除已选错题、导出 `.docx`。
+- **错题本增强**：按章节筛选、**长按 1 秒进入多选并支持左侧滑动连选**、点击错题进入复盘、**独立错题练习**（不干涉主线进度）、清除已选错题、导出 `.docx`。
 - **导入错误详情 / Debug**：导入结果卡片支持打开完整错误明细（段落序号、题号、原因，不截断）并一键复制。
 
 ### PC 桌面端（`app-desktop/`）
@@ -124,13 +126,13 @@ mvn clean package   # 打包 jar 与 app-desktop/target/lib 运行时依赖
 使用 JDK 17 自带的 `jpackage` 生成独立应用镜像，再通过 Inno Setup 编译带独立卸载程序（`unins000.exe`）的 `.exe` 安装包：
 
 ```powershell
-# 1. 将 app-desktop/target/quiz-app-desktop-1.2.0.jar 与 target/lib/*.jar 复制到 app-desktop/target/pkg-input/
-jpackage --type app-image --name QuizApp --app-version 1.2.0 `
-  --input app-desktop/target/pkg-input --main-jar quiz-app-desktop-1.2.0.jar `
+# 1. 将 app-desktop/target/quiz-app-desktop-1.2.2.jar 与 target/lib/*.jar 复制到 app-desktop/target/pkg-input/
+jpackage --type app-image --name QuizApp --app-version 1.2.2 `
+  --input app-desktop/target/pkg-input --main-jar quiz-app-desktop-1.2.2.jar `
   --main-class app.quiz.pc.QuizPcApp --dest app-desktop/target/app-image `
   --java-options "-Dfile.encoding=UTF-8"
 
-# 2. 使用 Inno Setup 编译单文件安装器（输出 dist/QuizApp-1.2.0-Setup.exe）
+# 2. 使用 Inno Setup 编译单文件安装器（输出 dist/QuizApp-1.2.2-Setup.exe）
 ISCC.exe app-desktop/packaging/inno/QuizApp.iss
 ```
 

@@ -43,7 +43,7 @@ import java.util.Set;
  * With a selection, the bottom actions (clear / re-drill / export) operate on the selected questions only.
  */
 public class WrongBookActivity extends AppCompatActivity {
-    private static final long LONG_PRESS_MS = 1500L;
+    private static final long LONG_PRESS_MS = 1000L;
 
     private long bankId;
     private String bankName;

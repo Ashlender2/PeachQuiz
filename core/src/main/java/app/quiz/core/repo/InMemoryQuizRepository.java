@@ -45,6 +45,12 @@ public class InMemoryQuizRepository implements QuizRepository {
     }
 
     @Override
+    public void updateBankName(long bankId, String name) {
+        Bank b = banks.get(bankId);
+        if (b != null) b.name = name;
+    }
+
+    @Override
     public List<Bank> listBanks() {
         List<Bank> list = new ArrayList<>();
         banks.values().forEach(b -> list.add(b.copy()));

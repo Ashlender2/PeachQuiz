@@ -232,6 +232,24 @@ public class ProfilePanel extends JPanel {
                 info.setFont(Theme.font(Font.PLAIN, 14));
                 JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
                 right.setOpaque(false);
+                JButton rename = new JButton("重命名");
+                rename.addActionListener(e -> {
+                    Object input = JOptionPane.showInputDialog(this, "请输入新的题库名称：",
+                            "重命名题库", JOptionPane.PLAIN_MESSAGE, null, null, b.name);
+                    if (input == null) return;
+                    String newName = input.toString().trim();
+                    if (newName.isEmpty()) {
+                        app.toastError("题库名称不能为空");
+                        return;
+                    }
+                    var r = app.service().renameBank(b.id, newName);
+                    if (r.success) {
+                        app.toast("已重命名为「" + newName + "」");
+                        refresh();
+                    } else {
+                        app.toastError("重命名失败：" + r.message);
+                    }
+                });
                 JButton wrong = new JButton("错题本");
                 wrong.addActionListener(e -> app.openWrongBook(b.id, b.name));
                 JButton del = new JButton("删除");
@@ -246,6 +264,7 @@ public class ProfilePanel extends JPanel {
                         refresh();
                     }
                 });
+                right.add(rename);
                 right.add(wrong);
                 right.add(del);
                 row.add(info, BorderLayout.WEST);

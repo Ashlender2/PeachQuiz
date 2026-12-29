@@ -418,9 +418,14 @@ public abstract class AbstractQuizServiceTest {
         assertEquals(1, st.wrong());
         assertEquals(QuestionStatus.DONE, service.listChapterQuestions(bankId, ch(0)).data.get(1).status());
 
+        assertFalse(service.renameBank(bankId, "   ").success);
+        assertTrue(service.renameBank(bankId, "  重命名后的题库  ").success);
+        assertEquals("重命名后的题库", service.listBanks().data.get(0).name);
+
         assertTrue(service.deleteBank(bankId).success);
         assertEquals(0, service.listBanks().data.size());
         assertEquals("NOT_FOUND", service.deleteBank(bankId).code);
+        assertEquals("NOT_FOUND", service.renameBank(bankId, "x").code);
     }
 
     @Test

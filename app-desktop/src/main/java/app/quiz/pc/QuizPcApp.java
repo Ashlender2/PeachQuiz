@@ -103,7 +103,7 @@ public class QuizPcApp extends JFrame {
         sidebar.add(wrapNav(navProfile));
         sidebar.add(Box.createVerticalGlue());
 
-        JLabel footer = new JLabel("v1.2.0  无网络访问");
+        JLabel footer = new JLabel("v1.2.2  无网络访问");
         footer.setFont(Theme.font(Font.PLAIN, 11));
         footer.setForeground(Theme.TEXT_MUTED);
         footer.setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 14));

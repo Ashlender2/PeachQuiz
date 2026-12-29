@@ -115,6 +115,11 @@ public class AndroidQuizRepository implements QuizRepository {
         db.execSQL("UPDATE bank SET question_count=? WHERE id=?", new Object[]{questionCount, bankId});
     }
 
+    @Override
+    public void updateBankName(long bankId, String name) {
+        db.execSQL("UPDATE bank SET name=? WHERE id=?", new Object[]{name, bankId});
+    }
+
     private static Bank bank(Cursor c) {
         return new Bank(c.getLong(0), c.getString(1), c.getInt(2), c.getLong(3));
     }

@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -14,7 +15,6 @@ import androidx.fragment.app.Fragment;
 
 import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.snackbar.Snackbar;
 
 import app.quiz.core.model.AnswerMode;
 import app.quiz.core.model.Bank;
@@ -88,6 +88,7 @@ public class ProfileFragment extends Fragment {
             View row = inf.inflate(R.layout.item_profile_bank, llBanks, false);
             ((TextView) row.findViewById(R.id.tv_pb_name)).setText(b.name);
             ((TextView) row.findViewById(R.id.tv_pb_meta)).setText("共 " + b.questionCount + " 题");
+            row.findViewById(R.id.btn_pb_rename).setOnClickListener(btn -> showRenameDialog(b));
             row.findViewById(R.id.btn_pb_wrong).setOnClickListener(btn -> {
                 Intent i = new Intent(requireContext(), WrongBookActivity.class);
                 i.putExtra(BankActivity.EXTRA_BANK_ID, b.id);
@@ -97,6 +98,39 @@ public class ProfileFragment extends Fragment {
             row.findViewById(R.id.btn_pb_delete).setOnClickListener(btn -> confirmDelete(b));
             llBanks.addView(row);
         }
+    }
+
+    private void showRenameDialog(Bank b) {
+        EditText et = new EditText(requireContext());
+        et.setText(b.name);
+        et.setSelection(b.name.length());
+        et.setSingleLine(true);
+        et.setHint("输入新的题库名称");
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("重命名题库")
+                .setView(et)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", (d, w) -> {
+                    String newName = et.getText() == null ? "" : et.getText().toString().trim();
+                    if (newName.isEmpty()) {
+                        QuizStore.snack(requireView(), "题库名称不能为空");
+                        return;
+                    }
+                    QuizStore.get(requireContext()).run(
+                            () -> QuizStore.get(requireContext()).service().renameBank(b.id, newName),
+                            res -> {
+                                if (!isAdded()) return;
+                                if (res.success) {
+                                    QuizStore.snack(requireView(), "已重命名为「" + newName + "」");
+                                    load();
+                                } else {
+                                    QuizStore.snack(requireView(), "重命名失败：" + res.message);
+                                }
+                            });
+                })
+                .show();
     }
 
     private void confirmDelete(Bank b) {

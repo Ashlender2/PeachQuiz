@@ -29,6 +29,8 @@ public interface QuizRepository {
 
     void updateBankQuestionCount(long bankId, int questionCount);
 
+    void updateBankName(long bankId, String name);
+
     List<Bank> listBanks();
 
     Optional<Bank> findBank(long bankId);

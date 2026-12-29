@@ -121,6 +121,19 @@ public class QuizService {
         return guard(() -> Result.ok(repo.listBanks()));
     }
 
+    public Result<Void> renameBank(long bankId, String newName) {
+        return guard(() -> {
+            if (newName == null || newName.isBlank()) {
+                return Result.fail("INVALID_ARGUMENT", "题库名称不能为空");
+            }
+            if (repo.findBank(bankId).isEmpty()) {
+                return notFound("题库", bankId);
+            }
+            repo.updateBankName(bankId, newName.trim());
+            return Result.ok(null);
+        });
+    }
+
     public Result<List<ChapterInfo>> listChapters(long bankId) {
         return guard(() -> {
             if (repo.findBank(bankId).isEmpty()) {

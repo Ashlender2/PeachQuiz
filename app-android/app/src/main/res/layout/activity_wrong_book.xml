@@ -72,7 +72,7 @@
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
         android:paddingTop="8dp"
-        android:text="长按 1.5 秒进入多选，之后可在左侧圆圈区域上下滑动连选"
+        android:text="长按 1 秒进入多选，之后可在左侧圆圈区域上下滑动连选"
         android:textSize="11sp"
         android:textColor="@color/text_muted" />
 
