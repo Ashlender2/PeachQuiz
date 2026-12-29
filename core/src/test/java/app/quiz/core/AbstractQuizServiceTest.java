@@ -59,6 +59,21 @@ public abstract class AbstractQuizServiceTest {
         return r.data.bankId();
     }
 
+    @Test
+    void emptyExplanationIsOptionalAndOnlyDisplayedWhenRevealed() {
+        byte[] doc = TestDocx.build(List.of("一、章节", "1. 题干", "A.甲", "B.乙", "答案：A", "解析：  "));
+        var result = service.importBank("空解析", new ByteArrayInputStream(doc));
+        assertTrue(result.success, result.toString());
+        assertEquals(0, result.data.failedCount());
+        long bank = result.data.bankId();
+        long id = service.getNextUndoneQuestion(bank, null).data.question().id();
+        assertNull(service.getQuestionDetail(bank, id).data.explanation());
+        assertEquals("无", service.getQuestionForMemorize(bank, id).data.explanation());
+        assertEquals("无", service.submitAnswer(bank, id, "A", AnswerMode.QUICK, false).data.explanation());
+        assertEquals("无", service.getQuestionDetail(bank, id).data.explanation());
+        assertEquals("", repo.findQuestion(id).orElseThrow().explanation);
+    }
+
     private long ch(int i) {
         return chapters.get(i).chapter().id;
     }

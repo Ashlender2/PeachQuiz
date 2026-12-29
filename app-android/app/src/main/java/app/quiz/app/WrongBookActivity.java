@@ -408,7 +408,7 @@ public class WrongBookActivity extends AppCompatActivity {
             h.count.setText("错 " + w.record().wrongCount + " 次");
             h.stem.setText(w.question().stem);
             h.ans.setText("答案：" + w.question().answer + "（上次选 " + w.record().lastUserAnswer + "）");
-            h.exp.setText("解析：" + w.question().explanation);
+            h.exp.setText("解析：" + w.question().displayExplanation());
 
             boolean sel = selectionMode && selectedQids.contains(w.question().id);
             h.checkBox.setVisibility(selectionMode ? View.VISIBLE : View.GONE);

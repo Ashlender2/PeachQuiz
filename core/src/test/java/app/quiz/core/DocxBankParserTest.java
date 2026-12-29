@@ -83,19 +83,20 @@ class DocxBankParserTest {
                 "4.", "A.甲", "B.乙", "答案：A", "解析：x", // 13-17 (empty stem)
                 "5. 答案越界", "A.甲", "B.乙", "答案：C", "解析：x", // 18-22
                 "6. 正常", "A.甲", "B.乙", "答案：B", "解析：ok"));  // 23-27
-        assertEquals(1, r.questionCount());
-        assertEquals(6, r.questionCount() + r.errors().size() - 0);
-        assertEquals(5, r.errors().size());
+        assertEquals(2, r.questionCount());
+        assertEquals(4, r.errors().size());
         assertEquals(2, r.errors().get(0).paragraphIndex());
         assertEquals(1, r.errors().get(0).questionNo());
         assertTrue(r.errors().get(0).reason().contains("缺少答案"));
-        assertEquals(6, r.errors().get(1).paragraphIndex());
-        assertTrue(r.errors().get(1).reason().contains("缺少解析"));
-        assertTrue(r.errors().get(2).reason().contains("缺少选项"));
-        assertTrue(r.errors().get(3).reason().contains("缺少题干"));
-        assertEquals(13, r.errors().get(3).paragraphIndex());
-        assertTrue(r.errors().get(4).reason().contains("答案"));
-        assertEquals(6, r.chapters().get(0).questions().get(0).orderNo());
+        assertEquals(10, r.errors().get(1).paragraphIndex());
+        assertTrue(r.errors().get(1).reason().contains("缺少选项"));
+        assertTrue(r.errors().get(2).reason().contains("缺少题干"));
+        assertEquals(13, r.errors().get(2).paragraphIndex());
+        assertTrue(r.errors().get(3).reason().contains("答案"));
+        var questions = r.chapters().get(0).questions();
+        assertEquals(2, questions.get(0).orderNo());
+        assertEquals("", questions.get(0).explanation());
+        assertEquals(6, questions.get(1).orderNo());
     }
 
     @Test

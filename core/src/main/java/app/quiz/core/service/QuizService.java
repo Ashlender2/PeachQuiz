@@ -219,7 +219,7 @@ public class QuizService {
             if (next.question() == null) {
                 next = buildNext(bankId, null);
             }
-            return Result.ok(new SubmitResult(true, correct, user, q.answer, q.explanation, next));
+            return Result.ok(new SubmitResult(true, correct, user, q.answer, q.displayExplanation(), next));
         });
     }
 
@@ -402,7 +402,7 @@ public class QuizService {
             QuestionView v = view(q, chapterTitleOf(bankId, q.chapterId));
             if (q.status == QuestionStatus.DONE) {
                 return Result.ok(new QuestionDetail(v, q.status, q.lastUserAnswer, q.isCorrect, q.answer,
-                        q.explanation));
+                        q.displayExplanation()));
             }
             return Result.ok(new QuestionDetail(v, q.status, null, null, null, null));
         });
@@ -444,7 +444,7 @@ public class QuizService {
             Question q = found.get();
             return Result.ok(new QuestionDetail(view(q, chapterTitleOf(bankId, q.chapterId)), q.status,
                     q.lastUserAnswer, q.status == QuestionStatus.DONE ? q.isCorrect : null,
-                    q.answer, q.explanation));
+                    q.answer, q.displayExplanation()));
         });
     }
 

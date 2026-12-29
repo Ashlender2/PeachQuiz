@@ -21,6 +21,10 @@ public class Question {
     /** epoch millis, null if never graded */
     public Long answeredAt;
 
+    public String displayExplanation() {
+        return explanation == null || explanation.isBlank() ? "无" : explanation;
+    }
+
     public Question copy() {
         Question q = new Question();
         q.id = id;

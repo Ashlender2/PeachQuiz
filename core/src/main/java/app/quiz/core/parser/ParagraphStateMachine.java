@@ -217,9 +217,6 @@ public class ParagraphStateMachine {
             }
         }
         String explanation = d.explanation == null ? "" : d.explanation.toString().trim();
-        if (explanation.isEmpty()) {
-            problems.add("缺少解析");
-        }
         if (!problems.isEmpty()) {
             r.errors.add(new ParsedBank.Error(d.paraIndex, d.no, String.join("；", problems)));
             return;

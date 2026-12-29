@@ -210,7 +210,7 @@ final class WrongBookPanel extends JPanel {
                 ans.setFont(Theme.font(Font.PLAIN, 13));
                 ans.setForeground(Theme.CORRECT);
                 ans.setAlignmentX(JComponent.LEFT_ALIGNMENT);
-                WrapTextArea exp = new WrapTextArea("解析：" + w.question().explanation, Theme.font(Font.PLAIN, 12), Theme.TEXT_SUB);
+                WrapTextArea exp = new WrapTextArea("解析：" + w.question().displayExplanation(), Theme.font(Font.PLAIN, 12), Theme.TEXT_SUB);
                 exp.setAlignmentX(JComponent.LEFT_ALIGNMENT);
                 exp.setCursor(hand);
                 c.add(meta);
